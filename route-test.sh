@@ -38,12 +38,12 @@
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
 #   ./route-test.sh --version          # 打印版本
 #   ./route-test.sh --doctor           # 只做环境体检 (依赖/权限/出站/NAT 形态), 不发测量
-#   ./route-test.sh --bootstrap        # 缺 python3 时先用 apk/apt 装依赖 (显式开启才装, 默认不装)
+#   ./route-test.sh --bootstrap        # 缺核心依赖时先用 apk/apt 装 (显式开启才装, 默认不装)
 # 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.8.0"
+VERSION="0.9.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -68,7 +68,8 @@ NAT4=0
 NAT6=0
 DOCTOR=0
 BOOTSTRAP=0
-DATA_DIR="$(mktemp -d)"
+DATA_DIR="$(mktemp -d)" || { echo "mktemp 失败, 无法创建临时目录" >&2; exit 1; }
+[ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || { echo "临时目录不可用" >&2; exit 1; }
 trap 'rm -rf "$DATA_DIR"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -126,6 +127,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+[ "$DO_GO" = 0 ] && [ "$DO_RETURN" = 0 ] && { echo "--go-only 与 --return-only 不能同时用" >&2; exit 1; }
 
 if [ "$BOOTSTRAP" = 1 ] && { ! command -v python3 >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1 || ! command -v ping >/dev/null 2>&1; }; then
   echo "缺核心依赖 (python3/ip/ping), 按 --bootstrap 安装..."
@@ -307,7 +309,7 @@ def parse_custom(spec):
         city, _, asn = part.partition(":")
         city = ALIASES.get(city.strip(), city.strip())
         if city.isascii():
-            city = city.title()
+            city = city.title().replace("'A", "'a")  # Xi'an 不要变 Xi'An
         if not city or not asn.strip().isdigit():
             print(f"探针格式不对: {part} (应为 城市:ASN, 如 Beijing:9808)")
             continue
@@ -492,11 +494,11 @@ def measure_one(name, target, masked, loc, nat=False):
         except Exception as e:
             out.append(f"Globalping 查询失败: {e}")
             return None, "\n".join(out)
-    out.append(f"status {data['status']}")
+    out.append(f"status {data.get('status', 'unknown')}")
     row = None
     for item in data.get("results", []):
-        probe, res = item["probe"], item["result"]
-        out.append(f"\n--- {name} {probe['city']} AS{probe['asn']} {probe['network']} {res['status']} ---")
+        probe, res = item.get("probe", {}), item.get("result", {})
+        out.append(f"\n--- {name} {probe.get('city', loc['city'])} AS{probe.get('asn', loc['asn'])} {probe.get('network', '')} {res.get('status', 'unknown')} ---")
         out.append((res.get("rawOutput") or str(res)).replace(target, masked))
         hops = []
         for h in res.get("hops", []):
@@ -520,15 +522,16 @@ def measure_one(name, target, masked, loc, nat=False):
                 if tcp_avg is not None:
                     jitter = (max(rtts) - min(rtts)) if len(rtts) > 1 else 0
                     out.append(f"TCP {tcp_port} 延迟中位数: {tcp_avg:.0f}ms "
-                               f"(抖动 {jitter:.0f}ms, 丢包 {tcp_loss:.0f}%)")
+                               f"(抖动 {jitter:.0f}ms, 丢包 {(tcp_loss or 0):.0f}%)")
                 else:
                     out.append(f"TCP {tcp_port} 无回复 (端口未开/被过滤/NAT 未映射, --tcp-port 填映射后的外部端口)")
             except Exception as e:
                 out.append(f"TCP 延迟测量失败: {e}")
-        row = {"stack": name, "city": probe["city"], "asn": probe["asn"],
-               "network": probe["network"],
-               "carrier": carrier_of(probe["asn"]) or "",
-               "target": masked, "nat": nat, "status": res["status"], "hops": hops,
+        row = {"stack": name, "city": probe.get("city", loc["city"]),
+               "asn": probe.get("asn", loc["asn"]),
+               "network": probe.get("network", ""),
+               "carrier": carrier_of(probe.get("asn", loc["asn"])) or "",
+               "target": masked, "nat": nat, "status": res.get("status", "unknown"), "hops": hops,
                "tcp_avg": tcp_avg, "tcp_loss": tcp_loss}
     return row, "\n".join(out)
 
@@ -820,7 +823,7 @@ for stack in ("IPv4", "IPv6"):
         tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
         nat_tag = " NAT入口" if r.get("nat") else ""
         print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
-              f'{total:.0f}ms{tcp}{nat_tag}' if total else
+              f'{total:.0f}ms{tcp}{nat_tag}' if total is not None else
               f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据{nat_tag}')
     for r in ret_rows:
         if r["stack"] != stack:
@@ -829,7 +832,7 @@ for stack in ("IPv4", "IPv6"):
         total = r["ping_avg"] if r["ping_avg"] is not None else (segs[-1][1] if segs else None)
         loss = f' 丢包{r["ping_loss"]:.0f}%' if r.get("ping_loss") else ""
         print(f'{stack} 回程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
-              f'{total:.0f}ms{loss}' if total else
+              f'{total:.0f}ms{loss}' if total is not None else
               f'{stack} 回程 {r["city"]}{r["carrier"]:<3} 无数据')
 
 compare = os.environ.get("COMPARE_FILE", "")
@@ -850,7 +853,7 @@ if compare:
         new_t = {**totals(go_rows, True), **totals(ret_rows, False)}
         for key in sorted(set(old_t) & set(new_t)):
             o, n = old_t[key], new_t[key]
-            if o and n:
+            if o is not None and n is not None:
                 print(f'{" ".join(key):<28} {o:.0f}ms -> {n:.0f}ms ({n - o:+.0f}ms)')
     except Exception as e:
         print("对比失败:", e)
