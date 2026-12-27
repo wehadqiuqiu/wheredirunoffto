@@ -51,6 +51,7 @@ A full run takes about 2–3 minutes (more return cities, longer); don't interru
 ./route-test.sh --go-only       # inbound only
 ./route-test.sh --return-only   # return only
 
+./route-test.sh --city Guangzhou # single city: its three-carrier probes + same-city return anchor (interactive a-f prompt on a TTY)
 ./route-test.sh --regions Beijing,Shanghai,Chengdu
                                 # custom inbound regions (Chinese or English)
 ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
