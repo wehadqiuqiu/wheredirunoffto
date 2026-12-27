@@ -4,7 +4,9 @@
 > where'd it run off to  
 > — quick, grab it!
 
-![图形化线路图示例](example.svg)
+![IPv4 线路图示例](example-v4.svg)
+
+![IPv6 线路图示例](example-v6.svg)
 
 双栈三网去回程测试：在 VPS 本机运行，测 IPv4 + IPv6 双栈到国内三网（电信 / 联通 / 移动）的去程和回程，自动生成图形化线路图。
 
