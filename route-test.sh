@@ -43,7 +43,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.7.0"
+VERSION="0.8.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -306,16 +306,23 @@ def parse_custom(spec):
             continue
         city, _, asn = part.partition(":")
         city = ALIASES.get(city.strip(), city.strip())
+        if city.isascii():
+            city = city.title()
         if not city or not asn.strip().isdigit():
             print(f"探针格式不对: {part} (应为 城市:ASN, 如 Beijing:9808)")
             continue
-        locs.append({"country": "CN", "city": city, "asn": int(asn), "limit": 1})
+        loc = {"country": "CN", "city": city, "asn": int(asn), "limit": 1}
+        if loc not in locs:
+            locs.append(loc)
     return locs
 
 def select_by_regions(regions, probes):
-    locs = []
+    locs, seen_city = [], set()
     for idx, region in enumerate(regions):
         city = ALIASES.get(region, region)
+        if city.lower() in seen_city:
+            continue
+        seen_city.add(city.lower())
         pref = [4134, 4837, 9808, 9929, 4809, 4808, 17621]
         here = sorted((p for p in probes if p["city"] and p["city"].lower() == city.lower()),
                       key=lambda p: pref.index(p["asn"]) if p["asn"] in pref else 99)
@@ -566,7 +573,10 @@ fi
 if [ "$DO_RETURN" = 1 ] && [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
 echo
 echo "=== 回程 本机 -> 三网锚点 (城市: $RETURN_CITIES) ==="
+_seen_cities=" "
 for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
+  case "$_seen_cities" in *" $city "*) continue ;; esac
+  _seen_cities="$_seen_cities$city "
   case "$city" in
     pek|北京) city=pek; cityname=北京 ;;
     sha|上海) city=sha; cityname=上海 ;;
@@ -664,12 +674,16 @@ def lookup_asns(rows_list):
     if not ips or os.environ.get("LOOKUP_ASN") == "0":
         return out
     try:
-        body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
-                           for ip in ips[:100]]).encode()
-        req = urllib.request.Request("http://ip-api.com/batch", data=body,
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            for item in json.load(resp):
+        items = []
+        for i in range(0, len(ips), 100):
+            body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
+                               for ip in ips[i:i + 100]]).encode()
+            req = urllib.request.Request("http://ip-api.com/batch", data=body,
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                items.extend(json.load(resp))
+        if True:
+            for item in items:
                 m = re.match(r"AS(\d+)", item.get("as", ""))
                 if m:
                     asn = int(m.group(1))
@@ -912,7 +926,7 @@ h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:15px;color:#9fb3d9;margin:22px
 footer{{color:#8b96ad;font-size:12px;margin-top:24px;line-height:1.7}}
 </style></head><body>
 <h1>三网去回程线路图</h1>
-<div class="meta">{html.escape(result["generated_at"])} · 本机 IP 已打码{"".join("<br>注: " + html.escape(n) for n in notes)}</div>
+<div class="meta">{html.escape(result["generated_at"])} · route-test {html.escape(result["version"])} · 本机 IP 已打码{"".join("<br>注: " + html.escape(n) for n in notes)}</div>
 {"".join(sections) if sections else "<p>没有可绘制的数据。</p>"}
 <footer>去程由 Globalping 国内探针实测, 回程由本机实测 (非替身探针)。<br>
 段间 +xx ms 为 traceroute/mtr 逐跳往返延迟差的近似值, 不是单程延迟; 总延迟为往返值。<br>
