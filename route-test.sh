@@ -44,7 +44,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.10.0"
+VERSION="0.11.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -144,8 +144,8 @@ fi
 
 if [ "$DOCTOR" = 1 ]; then
 echo "=== route-test doctor v$VERSION ==="
-if [ -r /etc/os-release ]; then grep -E '^(PRETTY_NAME|NAME)=' /etc/os-release | head -n 1; fi
-if [ -r /proc/meminfo ]; then grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; fi
+if [ -r /etc/os-release ]; then sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/系统: \1/p' /etc/os-release | head -n 1; fi
+if [ -r /proc/meminfo ]; then awk '/^MemAvailable:/{printf "可用内存: %d MB\n", $2/1024}' /proc/meminfo; fi
 for cmd in python3 ip ping ping6 mtr traceroute curl wget; do
   if command -v "$cmd" >/dev/null 2>&1; then echo "有 $cmd"; else echo "缺 $cmd"; fi
 done
@@ -193,6 +193,9 @@ try:
 except Exception as e:
     print("出站 HTTPS 到 Globalping: 不通", e)
 print("结论: python3 在 + 出站通 = 能跑; 缺 mtr/traceroute 只影响回程逐跳, 缺 ping 权限只影响回程 ping。")
+import shutil
+if not shutil.which("mtr") and not shutil.which("traceroute"):
+    print("想看回程逐跳可装 mtr: Alpine `apk add mtr` / Debian `apt-get install -y mtr-tiny` (不装也能测 ping)。")
 print("NAT 鸡测去程还需商家映射的 TCP 外部端口 (--target4 入口IP --tcp-port 外部端口)。")
 PY
 exit 0
@@ -371,6 +374,11 @@ else:
     print(f"\n=== 去程探针 (地区: {', '.join(regions)}) ===")
 for loc in locs:
     print(f"  {loc['city']} AS{loc['asn']} {carrier_of(loc['asn']) or ''}")
+if locs:
+    covered = {carrier_of(l["asn"]) for l in locs} - {None}
+    cities = {l["city"] for l in locs}
+    print(f"覆盖: {len(cities)} 个地区 / {'、'.join(sorted(covered))} 共 {len(locs)} 个探针"
+          + ("" if len(covered) >= 3 else " (三网未集齐, 结果只代表测到的运营商)"))
 if not locs:
     print("没有可用探针, 去程跳过 (可用 --list-probes 看当前探针)")
     raise SystemExit(0)
@@ -611,8 +619,9 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     else
       echo "没有 ping, 跳过 ping"
     fi
-    if grep -qi 'operation not permitted\|permission denied' "$rfile" 2>/dev/null; then
-      echo "(容器/系统没给 ping 权限: 回程 ping 测不了, 这是机器权限问题不是线路问题)" | tee -a "$rfile"
+    if grep -qi 'operation not permitted\|permission denied' "$rfile" 2>/dev/null && [ "${PING_PERM_HINTED:-0}" = 0 ]; then
+      PING_PERM_HINTED=1
+      echo "(容器/系统没给 ping 权限: 回程 ping 测不了, 这是机器权限问题不是线路问题; 后面不再重复)" | tee -a "$rfile"
     fi
     tmo=""; command -v timeout >/dev/null 2>&1 && tmo="timeout 90"
     if [ "$QUICK" = 1 ]; then
@@ -814,6 +823,8 @@ if os.environ.get("JSON_FILE"):
         print("JSON 保存失败:", e)
 
 print("\n=== 结论摘要 (线路定性仅供参考, 需结合逐跳人工判断) ===")
+_has_data = any((segments(r["hops"]) or r.get("tcp_avg") is not None) for r in go_rows) or \
+            any((r.get("ping_avg") is not None or segments(r["hops"])) for r in ret_rows)
 for n in notes:
     print("注:", n)
 for stack in ("IPv4", "IPv6"):
@@ -861,6 +872,9 @@ if compare:
         print("对比失败:", e)
 
 if not os.environ.get("HTML_FILE"):
+    if not _has_data:
+        print("警告: 本次一条测量数据都没拿到 (见上方原因), 退出码 3。")
+        raise SystemExit(3)
     raise SystemExit(0)
 
 def node(title, sub=""):
@@ -943,10 +957,17 @@ try:
     print("图形化线路图已保存:", os.environ["HTML_FILE"])
 except Exception as e:
     print("图形化线路图保存失败:", e)
+if not _has_data:
+    print("警告: 本次一条测量数据都没拿到 (见上方原因), 退出码 3。")
+    raise SystemExit(3)
 PYEOF
+SUMMARY_EXIT=$?
+else
+SUMMARY_EXIT=0
 fi
 
 echo
 echo "=== 完成 ==="
 echo "判读提醒: 去程 traceroute 总延迟是往返值, 不是单程;"
 echo "锚点 ping 100% 丢包多为 ICMP 过滤, 看 mtr 末可见跳; ICMP 丢包不等于 TCP 丢包。"
+[ "${SUMMARY_EXIT:-0}" = 0 ] || exit "$SUMMARY_EXIT"
