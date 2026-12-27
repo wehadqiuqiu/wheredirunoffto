@@ -34,4 +34,7 @@ grep -q "结论摘要" "$TMP/log.txt"
 grep -q '"schema": 1' "$TMP/out.json"
 test -s "$TMP/out.html"
 PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --quick --compare "$TMP/out.json" > /dev/null
+if sh route-test.sh --go-only --return-only 2>/dev/null; then echo "FAIL: 冲突参数应报错"; exit 1; fi
+PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --return-all --quick --json="$TMP/all.json" > /dev/null
+grep -q '北京' "$TMP/all.json" && grep -q '上海' "$TMP/all.json" && grep -q '广州' "$TMP/all.json"
 echo "smoke ok"
