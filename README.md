@@ -1,5 +1,7 @@
 # wheredirunoffto
 
+中文 | [English](README.en.md)
+
 > 我超，我鸡跑哪了？  
 > where'd it run off to  
 > — quick, grab it!
