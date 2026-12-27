@@ -42,7 +42,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.4.0"
+VERSION="0.4.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -169,8 +169,8 @@ case "$STACK_MODE" in
   auto)
     STACKS=""
     if command -v ip >/dev/null 2>&1; then
-      ip -4 route get 1.1.1.1 >/dev/null 2>&1 && STACKS="$STACKS 4"
-      ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 && STACKS="$STACKS 6"
+      if ip -4 route get 1.1.1.1 >/dev/null 2>&1 || ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then STACKS="$STACKS 4"; fi
+      if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || ip -6 addr show scope global 2>/dev/null | grep -q 'inet6 '; then STACKS="$STACKS 6"; fi
       STACKS="${STACKS# }"
     fi
     [ -n "$STACKS" ] || STACKS="4 6"
@@ -529,7 +529,7 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     elif command -v mtr >/dev/null 2>&1; then
       mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     elif command -v traceroute >/dev/null 2>&1; then
-      traceroute -$1 -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
+      traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     else
       echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
     fi
