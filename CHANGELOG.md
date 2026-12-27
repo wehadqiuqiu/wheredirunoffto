@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.10.0
+- 新增 --return-all：回程北京+上海+广州三城全测（默认仍只测广州）
+
 ## v0.9.0
 - --go-only 与 --return-only 同用直接报错；mktemp 失败有兜底
 - 自定义探针 Xi'an 不再变 Xi'An；TCP 统计缺字段不崩
