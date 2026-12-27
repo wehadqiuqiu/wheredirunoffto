@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.13.1"
+VERSION="0.14.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -448,6 +448,20 @@ for s in os.environ.get("STACKS", "4 6").split():
             ip = str(ipaddress.ip_address(manual))
             if ipaddress.ip_address(ip).version != int(s):
                 raise ValueError(f"--target{s} 不是 IPv{s} 地址")
+        elif local_ip and not ipaddress.ip_address(local_ip).is_global and s == "4":
+            # AWS 等云机网卡是私网 IP、公网 IP 在云元数据里 (1:1 NAT, 全端口转发)
+            # 只信元数据服务, 不用外部查 IP 服务 (nat 小鸡查到的是共享入口, 会测错)
+            ip = local_ip
+            try:
+                req = urllib.request.Request("http://169.254.169.254/latest/meta-data/public-ipv4",
+                                             headers={"User-Agent": "route-test"})
+                with urllib.request.urlopen(req, timeout=2) as r:
+                    cand = r.read().decode().strip()
+                if ipaddress.ip_address(cand).is_global:
+                    ip = cand
+                    print(f"\n=== IPv4 网卡私网, 从云元数据取到公网 IP {mask(ip)}, 按公网机测去程 ===")
+            except Exception:
+                pass
         elif local_ip:
             ip = local_ip
         else:
