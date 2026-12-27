@@ -38,11 +38,12 @@
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
 #   ./route-test.sh --version          # 打印版本
 #   ./route-test.sh --doctor           # 只做环境体检 (依赖/权限/出站/NAT 形态), 不发测量
+#   ./route-test.sh --bootstrap        # 缺 python3 时先用 apk/apt 装依赖 (显式开启才装, 默认不装)
 # 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.4.1"
+VERSION="0.5.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -66,6 +67,7 @@ COMPARE_FILE=""
 NAT4=0
 NAT6=0
 DOCTOR=0
+BOOTSTRAP=0
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
 while [ $# -gt 0 ]; do
@@ -102,6 +104,7 @@ while [ $# -gt 0 ]; do
     --nat4) NAT4=1 ;;
     --nat6) NAT6=1 ;;
     --doctor) DOCTOR=1 ;;
+    --bootstrap) BOOTSTRAP=1 ;;
     --quick) QUICK=1 ;;
     --compare) shift; [ $# -gt 0 ] || { echo "--compare 缺值" >&2; exit 1; }; COMPARE_FILE="$1" ;;
     --compare=*) COMPARE_FILE="${1#--compare=}" ;;
@@ -114,6 +117,17 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+
+if [ "$BOOTSTRAP" = 1 ] && ! command -v python3 >/dev/null 2>&1; then
+  echo "缺 python3, 按 --bootstrap 安装依赖..."
+  if command -v apk >/dev/null 2>&1; then
+    apk add --no-cache python3 iproute2 iputils curl ca-certificates || { echo "apk 安装失败 (磁盘空间/源的问题), 看上面报错" >&2; exit 1; }
+  elif command -v apt-get >/dev/null 2>&1; then
+    apt-get update && apt-get install -y python3 iproute2 iputils-ping curl ca-certificates || { echo "apt 安装失败, 看上面报错" >&2; exit 1; }
+  else
+    echo "不认识这台的包管理器 (无 apk/apt-get), 请手动装 python3" >&2; exit 1
+  fi
+fi
 
 if [ "$DOCTOR" = 1 ]; then
 echo "=== route-test doctor v$VERSION ==="
