@@ -1,44 +1,171 @@
 #!/usr/bin/env bash
 # 双栈三网去回程测试
-# 去程: Globalping 国内探针 (桂林电信 AS4134 / 上海联通 AS4837 / 广州移动 AS9808)
-#       对本机 IPv4 / IPv6 做 traceroute
+# 去程: Globalping 国内探针 对本机 IPv4 / IPv6 做 traceroute
+#       默认 5 个常见地区: 北京 / 上海 / 广州 / 武汉 / 重庆
+#       每地区自动从当前在线探针里挑三网 (电信/联通/移动) 家宽探针, 最多 2 个
 # 回程: 本机 ping + mtr/traceroute 到广州三网锚点 (NextTrace 维护)
 # 只读测试: 不安装软件, 不改配置/防火墙/sysctl/qdisc, 不重启服务
 # 输出中本机 IP 已打码; 注意去程需要把本机完整 IP 发给 Globalping API
 #
 # 用法:
-#   ./route-test.sh              # 双栈去+回全测 (约 2-3 分钟)
-#   ./route-test.sh --ipv6-only  # 只测 IPv6
-#   ./route-test.sh --ipv4-only  # 只测 IPv4
-#   ./route-test.sh --go-only    # 只测去程
-#   ./route-test.sh --return-only# 只测回程
+#   ./route-test.sh                    # 双栈去+回全测 (约 2-3 分钟)
+#   ./route-test.sh --ipv6-only        # 只测 IPv6
+#   ./route-test.sh --ipv4-only        # 只测 IPv4
+#   ./route-test.sh --go-only          # 只测去程
+#   ./route-test.sh --return-only      # 只测回程
+#   ./route-test.sh --regions 北京,上海,桂林
+#                                      # 自定义地区 (中英文都行, 逗号分隔)
+#   ./route-test.sh --probes Guilin:4134,Shanghai:4837,Guangzhou:9808
+#                                      # 自定义探针 (城市:ASN, 逗号分隔, 优先级最高)
+#   ./route-test.sh --list-probes      # 列出当前国内三网可用探针
+#   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
+# 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES (同上, 参数优先)
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 
 STACKS="4 6"
 DO_GO=1
 DO_RETURN=1
-for arg in "$@"; do
-  case "$arg" in
+REGIONS="${ROUTE_TEST_REGIONS:-Beijing,Shanghai,Guangzhou,Wuhan,Chongqing}"
+PROBES="${ROUTE_TEST_PROBES:-}"
+LIST_PROBES=0
+DRY_RUN=0
+while [ $# -gt 0 ]; do
+  case "$1" in
     --ipv4-only) STACKS="4" ;;
     --ipv6-only) STACKS="6" ;;
     --go-only) DO_RETURN=0 ;;
     --return-only) DO_GO=0 ;;
+    --regions) shift; [ $# -gt 0 ] || { echo "--regions 缺值" >&2; exit 1; }; REGIONS="$1" ;;
+    --regions=*) REGIONS="${1#--regions=}" ;;
+    --probes) shift; [ $# -gt 0 ] || { echo "--probes 缺值" >&2; exit 1; }; PROBES="$1" ;;
+    --probes=*) PROBES="${1#--probes=}" ;;
+    --list-probes) LIST_PROBES=1 ;;
+    --dry-run) DRY_RUN=1 ;;
     -h|--help) grep '^#[^!]' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "未知参数: $arg (用 --help 看用法)" >&2; exit 1 ;;
+    *) echo "未知参数: $1 (用 --help 看用法)" >&2; exit 1 ;;
   esac
+  shift
 done
 
 command -v python3 >/dev/null 2>&1 || { echo "缺 python3, 脚本无法运行" >&2; exit 1; }
-command -v ip >/dev/null 2>&1 || { echo "缺 ip 命令 (iproute2), 脚本无法运行" >&2; exit 1; }
+if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
+  command -v ip >/dev/null 2>&1 || { echo "缺 ip 命令 (iproute2), 脚本无法运行" >&2; exit 1; }
+fi
 
 echo "=== host ==="
 hostname
 date
 
-if [ "$DO_GO" = 1 ]; then
-STACKS="$STACKS" python3 - <<'PY'
+if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
+STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" \
+LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" python3 - <<'PY'
 import json, os, re, subprocess, time, urllib.request, urllib.error
+
+# 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
+CARRIERS = [
+    ("电信", {4134, 4809, 58466}),
+    ("联通", {4837, 9929, 4808, 17621}),
+    ("移动", {9808, 24445} | set(range(56040, 56049))),
+]
+ALIASES = {"北京": "Beijing", "上海": "Shanghai", "广州": "Guangzhou",
+           "深圳": "Shenzhen", "武汉": "Wuhan", "重庆": "Chongqing",
+           "成都": "Chengdu", "杭州": "Hangzhou", "西安": "Xi'an",
+           "长沙": "Changsha", "昆明": "Kunming", "南宁": "Nanning",
+           "桂林": "Guilin", "东莞": "Dongguan", "宁波": "Ningbo",
+           "郑州": "Zhengzhou", "济南": "Jinan", "南京": "Nanjing",
+           "天津": "Tianjin", "青岛": "Qingdao", "厦门": "Xiamen",
+           "福州": "Fuzhou", "合肥": "Hefei", "苏州": "Suzhou"}
+
+def carrier_of(asn):
+    for name, asns in CARRIERS:
+        if asn in asns:
+            return name
+    return None
+
+def fetch_probes():
+    with urllib.request.urlopen("https://api.globalping.io/v1/probes", timeout=30) as r:
+        probes = json.load(r)
+    out = []
+    for p in probes:
+        loc = p.get("location", {})
+        if loc.get("country") != "CN":
+            continue
+        carrier = carrier_of(loc.get("asn"))
+        if not carrier:
+            continue
+        if "datacenter-network" in (p.get("tags") or []):
+            continue
+        out.append({"city": loc.get("city"), "asn": loc.get("asn"),
+                    "network": loc.get("network"), "carrier": carrier})
+    return out
+
+def parse_custom(spec):
+    locs = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        city, _, asn = part.partition(":")
+        city = ALIASES.get(city.strip(), city.strip())
+        if not city or not asn.strip().isdigit():
+            print(f"探针格式不对: {part} (应为 城市:ASN, 如 Guilin:4134)")
+            continue
+        locs.append({"country": "CN", "city": city, "asn": int(asn), "limit": 1})
+    return locs
+
+def select_by_regions(regions, probes):
+    locs = []
+    for region in regions:
+        city = ALIASES.get(region, region)
+        pref = [4134, 4837, 9808, 9929, 4809, 4808, 17621]
+        here = sorted((p for p in probes if p["city"] and p["city"].lower() == city.lower()),
+                      key=lambda p: pref.index(p["asn"]) if p["asn"] in pref else 99)
+        if not here:
+            print(f"地区 {region}: 当前没有三网家宽探针, 跳过")
+            continue
+        # 每地区最多 2 个, 优先不同运营商, 顺序 电信>联通>移动
+        picked, seen_carrier, seen_asn = [], set(), set()
+        for want in ("电信", "联通", "移动"):
+            for p in here:
+                if p["carrier"] == want and want not in seen_carrier and p["asn"] not in seen_asn:
+                    picked.append(p); seen_carrier.add(want); seen_asn.add(p["asn"])
+                    break
+            if len(picked) >= 2:
+                break
+        for p in picked:
+            locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
+    return locs
+
+try:
+    probes = fetch_probes()
+except Exception as e:
+    probes = []
+    print("拉取 Globalping 探针列表失败:", e)
+
+if os.environ.get("LIST_PROBES") == "1":
+    print("\n=== 当前国内三网可用探针 ===")
+    for p in sorted(probes, key=lambda x: (x["city"], x["carrier"])):
+        print(f"{p['city']}:{p['asn']}  {p['carrier']}  {p['network']}")
+    print("\n自定义示例: ./route-test.sh --probes Guilin:4134,Shanghai:4837,Guangzhou:9808")
+    raise SystemExit(0)
+
+custom = os.environ.get("PROBES", "").strip()
+if custom:
+    locs = parse_custom(custom)
+    print("\n=== 去程探针 (自定义) ===")
+else:
+    regions = [r.strip() for r in os.environ.get("REGIONS", "").split(",") if r.strip()]
+    locs = select_by_regions(regions, probes)
+    print(f"\n=== 去程探针 (地区: {', '.join(regions)}) ===")
+for loc in locs:
+    print(f"  {loc['city']} AS{loc['asn']} {carrier_of(loc['asn']) or ''}")
+if not locs:
+    print("没有可用探针, 去程跳过 (可用 --list-probes 看当前探针)")
+    raise SystemExit(0)
+if os.environ.get("DRY_RUN") == "1":
+    print("\n(dry-run, 未发测量)")
+    raise SystemExit(0)
 
 def src(fam, dst):
     out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True)
@@ -56,12 +183,8 @@ for s in os.environ.get("STACKS", "4 6").split():
     except Exception as e:
         print(f"\n=== IPv{s} 本机地址获取失败, 跳过: {e} ===")
 
-locs = [{"country": "CN", "city": "Guilin", "asn": 4134, "limit": 1},
-        {"country": "CN", "city": "Shanghai", "asn": 4837, "limit": 1},
-        {"country": "CN", "city": "Guangzhou", "asn": 9808, "limit": 1}]
-
 for name, target, masked in targets:
-    print(f"\n=== 去程 {name} Globalping 三网探针 -> 本机 {masked} ===")
+    print(f"\n=== 去程 {name} Globalping 探针 -> 本机 {masked} ===")
     body = {"type": "traceroute", "target": target, "locations": locs}
     req = urllib.request.Request("https://api.globalping.io/v1/measurements",
         data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
@@ -96,7 +219,7 @@ for name, target, masked in targets:
 PY
 fi
 
-if [ "$DO_RETURN" = 1 ]; then
+if [ "$DO_RETURN" = 1 ] && [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
 echo
 echo "=== 回程 本机 -> 广州三网锚点 ==="
 for spec in \
