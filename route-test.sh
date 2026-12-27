@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.17.0"
+VERSION="0.18.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -135,51 +135,68 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# 交互选城市: 终端运行时给出选项, 选定后去程只用该城三网探针, 回程锚点同城 (武汉/重庆无锚点用广州)
+# 交互选城市 (可多选): 去程用所选城市三网探针, 回程锚点就近京/沪/穗
 if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && [ -t 0 ] && [ -t 1 ]; then
-  echo "选择测试城市 (去程探针 + 回程锚点同城):"
-  echo "  a) 北京   b) 上海   c) 广州   d) 武汉   e) 重庆   f) 五地区全测 (默认)   g) 其他城市…"
-  printf "输入 a-g 回车 (直接回车 = f): "
+  echo "选择测试城市 (可多选, 如 ac = 北京+广州):"
+  echo "  a) 北京   b) 上海   c) 广州   d) 武汉   e) 重庆   f) 其他城市…"
+  printf "输入字母回车 (直接回车 = c 广州): "
   read _choice || _choice=""
+  [ -n "$_choice" ] || _choice="c"
   case "$_choice" in
-    a|b|c|d|e) CITY="$_choice" ;;
-    g)
+    *f*)
       echo "  深圳 成都 杭州 西安 长沙 昆明 南宁 桂林 东莞 宁波"
       echo "  郑州 济南 南京 天津 青岛 厦门 福州 合肥 苏州"
-      printf "输入城市名回车 (直接回车 = 五地区全测): "
-      read CITY || CITY=""
+      printf "输入城市名 (多个用空格分隔, 直接回车 = 广州): "
+      read _other || _other=""
+      CITY="$(echo "$_choice" | tr -d 'f, ')"
+      [ -n "$_other" ] && CITY="$CITY,$_other"
+      [ -n "$CITY" ] || CITY="c"
       ;;
+    *) CITY="$_choice" ;;
   esac
 fi
-case "$CITY" in
-  a|北京|Beijing|beijing) REGIONS="Beijing"; RETURN_CITIES="pek" ;;
-  b|上海|Shanghai|shanghai) REGIONS="Shanghai"; RETURN_CITIES="sha" ;;
-  c|广州|Guangzhou|guangzhou) REGIONS="Guangzhou"; RETURN_CITIES="can" ;;
-  d|武汉|Wuhan|wuhan) REGIONS="Wuhan"; RETURN_CITIES="can" ;;
-  e|重庆|Chongqing|chongqing) REGIONS="Chongqing"; RETURN_CITIES="can" ;;
-  深圳|Shenzhen|shenzhen) REGIONS="Shenzhen"; RETURN_CITIES="can" ;;
-  成都|Chengdu|chengdu) REGIONS="Chengdu"; RETURN_CITIES="can" ;;
-  杭州|Hangzhou|hangzhou) REGIONS="Hangzhou"; RETURN_CITIES="sha" ;;
-  西安|Xi\'an|xi\'an|Xian|xian) REGIONS="Xi\'an"; RETURN_CITIES="pek" ;;
-  长沙|Changsha|changsha) REGIONS="Changsha"; RETURN_CITIES="can" ;;
-  昆明|Kunming|kunming) REGIONS="Kunming"; RETURN_CITIES="can" ;;
-  南宁|Nanning|nanning) REGIONS="Nanning"; RETURN_CITIES="can" ;;
-  桂林|Guilin|guilin) REGIONS="Guilin"; RETURN_CITIES="can" ;;
-  东莞|Dongguan|dongguan) REGIONS="Dongguan"; RETURN_CITIES="can" ;;
-  宁波|Ningbo|ningbo) REGIONS="Ningbo"; RETURN_CITIES="sha" ;;
-  郑州|Zhengzhou|zhengzhou) REGIONS="Zhengzhou"; RETURN_CITIES="pek" ;;
-  济南|Jinan|jinan) REGIONS="Jinan"; RETURN_CITIES="pek" ;;
-  南京|Nanjing|nanjing) REGIONS="Nanjing"; RETURN_CITIES="sha" ;;
-  天津|Tianjin|tianjin) REGIONS="Tianjin"; RETURN_CITIES="pek" ;;
-  青岛|Qingdao|qingdao) REGIONS="Qingdao"; RETURN_CITIES="pek" ;;
-  厦门|Xiamen|xiamen) REGIONS="Xiamen"; RETURN_CITIES="sha" ;;
-  福州|Fuzhou|fuzhou) REGIONS="Fuzhou"; RETURN_CITIES="sha" ;;
-  合肥|Hefei|hefei) REGIONS="Hefei"; RETURN_CITIES="sha" ;;
-  苏州|Suzhou|suzhou) REGIONS="Suzhou"; RETURN_CITIES="sha" ;;
-  ""|f|all|全部) ;;
-  *) echo "--city 不认识这个城市: $CITY (可选北京/上海/广州/武汉/重庆/深圳/成都/杭州/西安/长沙/昆明/南宁/桂林/东莞/宁波/郑州/济南/南京/天津/青岛/厦门/福州/合肥/苏州/all)" >&2; exit 1 ;;
-esac
-case "$CITY" in ""|f|all|全部) ;; *) echo "已选城市: $REGIONS (去程该城三网探针, 回程锚点 $RETURN_CITIES)" ;; esac
+if [ -n "$CITY" ]; then
+  REGIONS=""; RETURN_CITIES=""
+  _add_city() {
+    case ",$REGIONS," in *",$1,"*) ;; *) REGIONS="${REGIONS:+$REGIONS,}$1" ;; esac
+    case ",$RETURN_CITIES," in *",$2,"*) ;; *) RETURN_CITIES="${RETURN_CITIES:+$RETURN_CITIES,}$2" ;; esac
+  }
+  # 纯字母组合 acde 拆成单字母多选
+  case "$CITY" in *[!a-e]*) ;; *) CITY="$(echo "$CITY" | sed 's/./&,/g')" ;; esac
+  _oldifs=$IFS; IFS=', '
+  for _c in $CITY; do
+    case "$_c" in
+      a|北京|Beijing|beijing) _add_city Beijing pek ;;
+      b|上海|Shanghai|shanghai) _add_city Shanghai sha ;;
+      c|广州|Guangzhou|guangzhou) _add_city Guangzhou can ;;
+      d|武汉|Wuhan|wuhan) _add_city Wuhan can ;;
+      e|重庆|Chongqing|chongqing) _add_city Chongqing can ;;
+      深圳|Shenzhen|shenzhen) _add_city Shenzhen can ;;
+      成都|Chengdu|chengdu) _add_city Chengdu can ;;
+      杭州|Hangzhou|hangzhou) _add_city Hangzhou sha ;;
+      西安|Xi\'an|xi\'an|Xian|xian) _add_city "Xi\'an" pek ;;
+      长沙|Changsha|changsha) _add_city Changsha can ;;
+      昆明|Kunming|kunming) _add_city Kunming can ;;
+      南宁|Nanning|nanning) _add_city Nanning can ;;
+      桂林|Guilin|guilin) _add_city Guilin can ;;
+      东莞|Dongguan|dongguan) _add_city Dongguan can ;;
+      宁波|Ningbo|ningbo) _add_city Ningbo sha ;;
+      郑州|Zhengzhou|zhengzhou) _add_city Zhengzhou pek ;;
+      济南|Jinan|jinan) _add_city Jinan pek ;;
+      南京|Nanjing|nanjing) _add_city Nanjing sha ;;
+      天津|Tianjin|tianjin) _add_city Tianjin pek ;;
+      青岛|Qingdao|qingdao) _add_city Qingdao pek ;;
+      厦门|Xiamen|xiamen) _add_city Xiamen sha ;;
+      福州|Fuzhou|fuzhou) _add_city Fuzhou sha ;;
+      合肥|Hefei|hefei) _add_city Hefei sha ;;
+      苏州|Suzhou|suzhou) _add_city Suzhou sha ;;
+      "") ;;
+      *) echo "--city 不认识这个城市: $_c" >&2; exit 1 ;;
+    esac
+  done
+  IFS=$_oldifs
+  echo "已选城市: $REGIONS (回程锚点 $RETURN_CITIES)"
+fi
 
 [ "$DO_GO" = 0 ] && [ "$DO_RETURN" = 0 ] && { echo "--go-only 与 --return-only 不能同时用" >&2; exit 1; }
 
@@ -472,6 +489,19 @@ def select_by_regions(regions, probes):
                         print(f"  (注: {region}无{want}探针, 以 {p['city']} {want} 补齐)")
                         seen_carrier.add(want)
                         break
+    # 多选城市整体缺网也补齐
+    covered = {carrier_of(l["asn"]) for l in locs}
+    for want in ("电信", "联通", "移动"):
+        if want in covered:
+            continue
+        for fb in ("Guangzhou", "Beijing", "Shanghai", "Wuhan", "Chongqing"):
+            cand = [p for p in probes if p["city"] and p["city"].lower() == fb.lower()
+                    and p["carrier"] == want]
+            if cand:
+                p = cand[0]
+                locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
+                print(f"  (注: 所选城市无{want}探针, 以 {p['city']} {want} 补齐)")
+                break
     return locs
 
 try:
