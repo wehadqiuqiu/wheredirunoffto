@@ -53,6 +53,7 @@ chmod +x route-test.sh
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # NAT / 多 IP 时手动指定去程目标
 ./route-test.sh --html          # 额外生成图形化线路图 route-test.html
+./route-test.sh --share         # 线路图上传 temp.sh 生成链接 (手机点开看, 约3天过期)
 ./route-test.sh --json=result.json  # 额外保存结构化结果 JSON
 ./route-test.sh --quick             # 快速模式: 只测 TCP 延迟 + 回程 ping, 不做逐跳
 ./route-test.sh --compare old.json  # 与上次 --json 结果对比延迟变化
