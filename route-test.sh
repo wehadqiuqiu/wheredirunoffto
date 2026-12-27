@@ -1,8 +1,8 @@
 #!/bin/sh
 # 双栈三网去回程测试
 # 去程: Globalping 国内探针 对本机 IPv4 / IPv6 做 traceroute
-#       默认 5 个常见地区: 北京 / 上海 / 广州 / 武汉 / 重庆
-#       每地区自动从当前在线探针里挑三网 (电信/联通/移动) 家宽探针, 最多 2 个
+#       终端运行时弹城市选项 (可多选, 默认广州), 非终端默认 5 地区
+#       自动从当前在线探针里挑三网家宽探针, 缺网从其他城市补齐并备注
 # 回程: 本机 ping + mtr/traceroute 到三网锚点 (NextTrace 维护, 默认广州, 可选北京/上海)
 # 默认只读测试: 不安装软件, 不改配置/防火墙/sysctl/qdisc, 不重启服务 (--bootstrap 显式开启才装依赖)
 # 输出中本机 IP 已打码; 注意去程需要把本机完整 IP 发给 Globalping API
@@ -14,6 +14,7 @@
 #   ./route-test.sh --stack 4          # 只测 IPv4 (同 --ipv4-only)
 #   ./route-test.sh --go-only          # 只测去程
 #   ./route-test.sh --return-only      # 只测回程
+#   ./route-test.sh --city 广州,桂林   # 选城市 (可多选, 也可 --city ac; 终端运行时会弹选项)
 #   ./route-test.sh --regions 北京,上海,成都
 #                                      # 自定义地区 (中英文都行, 逗号分隔)
 #   ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
