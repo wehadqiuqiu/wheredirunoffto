@@ -63,6 +63,7 @@ A full run takes about 2–3 minutes (more return cities, longer); don't interru
                                 # manually set inbound target (NAT / multi-IP)
 ./route-test.sh --html          # also generate graphical route map route-test.html
 ./route-test.sh --share         # upload route map to temp.sh for a link (~3 days)
+./route-test.sh --no-trace      # delete result.txt/map/JSON on exit, leave no files
 ./route-test.sh --json=result.json  # also save structured JSON result
 ./route-test.sh --quick             # quick mode: TCP latency + return ping only, no per-hop
 ./route-test.sh --compare old.json  # compare latency against a previous --json result
