@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.18.0"
+VERSION="0.18.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -137,18 +137,18 @@ while [ $# -gt 0 ]; do
 done
 
 # 交互选城市 (可多选): 去程用所选城市三网探针, 回程锚点就近京/沪/穗
-if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && [ -t 0 ] && [ -t 1 ]; then
-  echo "选择测试城市 (可多选, 如 ac = 北京+广州):"
-  echo "  a) 北京   b) 上海   c) 广州   d) 武汉   e) 重庆   f) 其他城市…"
-  printf "输入字母回车 (直接回车 = c 广州): "
-  read _choice || _choice=""
+if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && (exec 9<>/dev/tty) 2>/dev/null; then
+  echo "选择测试城市 (可多选, 如 ac = 北京+广州):" >/dev/tty
+  echo "  a) 北京   b) 上海   c) 广州   d) 武汉   e) 重庆   f) 其他城市…" >/dev/tty
+  printf "输入字母回车 (直接回车 = c 广州): " >/dev/tty
+  read _choice </dev/tty || _choice=""
   [ -n "$_choice" ] || _choice="c"
   case "$_choice" in
     *f*)
-      echo "  深圳 成都 杭州 西安 长沙 昆明 南宁 桂林 东莞 宁波"
-      echo "  郑州 济南 南京 天津 青岛 厦门 福州 合肥 苏州"
-      printf "输入城市名 (多个用空格分隔, 直接回车 = 广州): "
-      read _other || _other=""
+      echo "  深圳 成都 杭州 西安 长沙 昆明 南宁 桂林 东莞 宁波" >/dev/tty
+      echo "  郑州 济南 南京 天津 青岛 厦门 福州 合肥 苏州" >/dev/tty
+      printf "输入城市名 (多个用空格分隔, 直接回车 = 广州): " >/dev/tty
+      read _other </dev/tty || _other=""
       CITY="$(echo "$_choice" | tr -d 'f, ')"
       [ -n "$_other" ] && CITY="$CITY,$_other"
       [ -n "$CITY" ] || CITY="c"
