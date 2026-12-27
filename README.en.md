@@ -90,6 +90,8 @@ Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is en
 - A failed probe automatically retries once with another probe in the same city and carrier; hops are labeled with cities (e.g. Tokyo·NTT, Los Angeles·HE), so detours are obvious at a glance.
 - Globalping anonymous limit is 250 tests/hour; set `GLOBALPING_TOKEN` to raise it to 500 (sent only as a request header, never printed).
 
+If not a single measurement produced data, the script exits with code 3 (handy for scripting/CI); 0 means data was collected.
+
 ## Reading the results
 
 - Inbound traceroute totals are **round-trip** values, not one-way; don't add them to return latency.
