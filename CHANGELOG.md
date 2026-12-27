@@ -1,0 +1,26 @@
+# Changelog
+
+## v0.7.0
+- 探针运营商优先顺序按地区轮换，五地区 collectively 覆盖三网
+- 测量完成但结果失败/无逐跳时也换同城同运营商探针重试
+- JSON 增加 schema/version 字段；HTML 显示 notes（NAT 跳过原因等）
+- mtr/traceroute 加总超时兜底
+
+## v0.6.0
+- 修 --help 截断、管道运行 help 为空
+- BusyBox traceroute 裸 IP 逐跳解析
+- Globalping 429/5xx 重试退避，poll 间隔 3s
+- --bootstrap 核心依赖任一缺失即装；doctor 源地址回退
+- --source4 范围与 --return-cities 校验；信号 trap
+
+## v0.5.0
+- --bootstrap 显式开启才用 apk/apt 装依赖
+
+## v0.4.0
+- POSIX sh（Alpine ash 可跑）、--doctor 体检、小内存并行收敛
+
+## v0.3.0
+- NAT 自动识别、TCP traceroute 打映射外部端口、--nat/--nat4/--nat6
+
+## v0.2.0
+- 修跳点 ASN 查询静默失败、JSON 本机 IP 打码、--version
