@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.19.0"
+VERSION="0.19.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -632,6 +632,7 @@ def gp_json(url, body=None):
         raise GPError(e.code)
 
 def measure_one(name, target, masked, loc, nat=False):
+    api_loc = {k: loc[k] for k in ("country", "city", "asn", "limit") if k in loc}
     tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
     dest = f"NAT入口 {masked}" if nat else f"本机 {masked}"
     out = [f"\n=== 去程 {name} {loc['city']} AS{loc['asn']} -> {dest} ==="]
@@ -675,7 +676,7 @@ def measure_one(name, target, masked, loc, nat=False):
         mid = None
     else:
         try:
-            body = {"type": "traceroute", "target": target, "locations": [loc]}
+            body = {"type": "traceroute", "target": target, "locations": [api_loc]}
             if nat and tcp_port > 0:
                 body["measurementOptions"] = {"protocol": "TCP", "port": tcp_port}
             mid = create(body)
@@ -710,7 +711,7 @@ def measure_one(name, target, masked, loc, nat=False):
         tcp_avg = tcp_loss = None
         if tcp_port > 0:
             try:
-                tmid = create({"type": "ping", "target": target, "locations": [loc],
+                tmid = create({"type": "ping", "target": target, "locations": [api_loc],
                                "measurementOptions": {"protocol": "TCP",
                                                       "port": tcp_port, "packets": 5}})
                 tdata = poll(tmid, tries=30)
@@ -784,9 +785,9 @@ for _l in locs:
 for name, target, masked, nat in targets:
     for _g in _groups:
         got = {r.get("carrier") for r in rows if r.get("stack") == name and r.get("group") == _g}
-        for want in ("电信", "联通", "移动"):
-            if want not in got:
-                notes.append(f"{_g} {name} 去程缺{want}: 探针无结果且补齐重试仍失败")
+        _miss = [w for w in ("电信", "联通", "移动") if w not in got]
+        if _miss:
+            notes.append(f"{_g} {name} 去程缺{'/'.join(_miss)}: 探针无结果且补齐重试仍失败")
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w", encoding="utf-8") as f:
     json.dump(rows, f, ensure_ascii=False)
 with open(os.path.join(os.environ["DATA_DIR"], "go-notes.json"), "w", encoding="utf-8") as f:
