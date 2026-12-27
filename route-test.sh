@@ -8,9 +8,10 @@
 # 输出中本机 IP 已打码; 注意去程需要把本机完整 IP 发给 Globalping API
 #
 # 用法:
-#   ./route-test.sh                    # 双栈去+回全测 (约 2-3 分钟)
-#   ./route-test.sh --ipv6-only        # 只测 IPv6
-#   ./route-test.sh --ipv4-only        # 只测 IPv4
+#   ./route-test.sh                    # 默认自动: 双栈机器测双栈, 单栈机器只测有的那栈
+#   ./route-test.sh --stack dual       # 强制双栈 (缺哪栈就报错跳过哪栈)
+#   ./route-test.sh --stack 6          # 只测 IPv6 (同 --ipv6-only)
+#   ./route-test.sh --stack 4          # 只测 IPv4 (同 --ipv4-only)
 #   ./route-test.sh --go-only          # 只测去程
 #   ./route-test.sh --return-only      # 只测回程
 #   ./route-test.sh --regions 北京,上海,成都
@@ -27,6 +28,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 
+STACK_MODE="auto"
 STACKS="4 6"
 DO_GO=1
 DO_RETURN=1
@@ -39,8 +41,10 @@ LIST_PROBES=0
 DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --ipv4-only) STACKS="4" ;;
-    --ipv6-only) STACKS="6" ;;
+    --ipv4-only) STACK_MODE="4" ;;
+    --ipv6-only) STACK_MODE="6" ;;
+    --stack) shift; [ $# -gt 0 ] || { echo "--stack 缺值 (auto/dual/4/6)" >&2; exit 1; }; STACK_MODE="$1" ;;
+    --stack=*) STACK_MODE="${1#--stack=}" ;;
     --go-only) DO_RETURN=0 ;;
     --return-only) DO_GO=0 ;;
     --regions) shift; [ $# -gt 0 ] || { echo "--regions 缺值" >&2; exit 1; }; REGIONS="$1" ;;
@@ -61,13 +65,30 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+case "$STACK_MODE" in
+  auto)
+    STACKS=""
+    if command -v ip >/dev/null 2>&1; then
+      ip -4 route get 1.1.1.1 >/dev/null 2>&1 && STACKS="$STACKS 4"
+      ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 && STACKS="$STACKS 6"
+      STACKS="${STACKS# }"
+    fi
+    [ -n "$STACKS" ] || STACKS="4 6"
+    ;;
+  dual) STACKS="4 6" ;;
+  4|6) STACKS="$STACK_MODE" ;;
+  *) echo "--stack 只接受 auto/dual/4/6, 收到: $STACK_MODE" >&2; exit 1 ;;
+esac
+
 command -v python3 >/dev/null 2>&1 || { echo "缺 python3, 脚本无法运行" >&2; exit 1; }
-if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-  command -v ip >/dev/null 2>&1 || { echo "缺 ip 命令 (iproute2), 脚本无法运行" >&2; exit 1; }
+if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ] && [ "$DO_GO" = 1 ] \
+   && [ -z "$TARGET4" ] && [ -z "$TARGET6" ]; then
+  command -v ip >/dev/null 2>&1 || { echo "缺 ip 命令 (iproute2), 无法自动取本机 IP; 可用 --target4/--target6 指定" >&2; exit 1; }
 fi
 
 echo "=== route-test ==="
 date
+echo "协议栈: $STACK_MODE -> IPv$(echo "$STACKS" | sed 's/ / + IPv/g')"
 
 if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
 STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" TARGET4="$TARGET4" TARGET6="$TARGET6" \

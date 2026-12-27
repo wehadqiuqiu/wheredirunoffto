@@ -25,8 +25,10 @@ chmod +x route-test.sh
 全测约 2–3 分钟（回程城市选得越多越久），中途别中断。可选参数：
 
 ```bash
-./route-test.sh --ipv6-only     # 只测 IPv6
-./route-test.sh --ipv4-only     # 只测 IPv4
+./route-test.sh                 # 默认自动: 双栈测双栈, 单栈只测有的那栈
+./route-test.sh --stack dual    # 强制双栈
+./route-test.sh --stack 6       # 只测 IPv6 (同 --ipv6-only)
+./route-test.sh --stack 4       # 只测 IPv4 (同 --ipv4-only)
 ./route-test.sh --go-only       # 只测去程
 ./route-test.sh --return-only   # 只测回程
 
