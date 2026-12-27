@@ -45,13 +45,14 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.15.1"
+VERSION="0.16.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
 DO_GO=1
 DO_RETURN=1
 REGIONS="${ROUTE_TEST_REGIONS:-Beijing,Shanghai,Guangzhou,Wuhan,Chongqing}"
+CITY="${ROUTE_TEST_CITY:-}"
 PROBES="${ROUTE_TEST_PROBES:-}"
 RETURN_CITIES="${ROUTE_TEST_RETURN_CITIES:-can}"
 TARGET4=""
@@ -84,6 +85,8 @@ while [ $# -gt 0 ]; do
     --stack=*) STACK_MODE="${1#--stack=}" ;;
     --go-only) DO_RETURN=0 ;;
     --return-only) DO_GO=0 ;;
+    --city) shift; [ $# -gt 0 ] || { echo "--city 缺值 (北京/上海/广州/武汉/重庆/all)" >&2; exit 1; }; CITY="$1" ;;
+    --city=*) CITY="${1#--city=}" ;;
     --regions) shift; [ $# -gt 0 ] || { echo "--regions 缺值" >&2; exit 1; }; REGIONS="$1" ;;
     --regions=*) REGIONS="${1#--regions=}" ;;
     --probes) shift; [ $# -gt 0 ] || { echo "--probes 缺值" >&2; exit 1; }; PROBES="$1" ;;
@@ -131,6 +134,25 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# 交互选城市: 终端运行时给出选项, 选定后去程只用该城三网探针, 回程锚点同城 (武汉/重庆无锚点用广州)
+if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  echo "选择测试城市 (去程探针 + 回程锚点同城):"
+  echo "  a) 北京   b) 上海   c) 广州   d) 武汉   e) 重庆   f) 五地区全测 (默认)"
+  printf "输入 a-f 回车 (直接回车 = f): "
+  read _choice || _choice=""
+  case "$_choice" in a|b|c|d|e) CITY="$_choice" ;; esac
+fi
+case "$CITY" in
+  a|北京|Beijing|beijing) REGIONS="Beijing"; RETURN_CITIES="pek" ;;
+  b|上海|Shanghai|shanghai) REGIONS="Shanghai"; RETURN_CITIES="sha" ;;
+  c|广州|Guangzhou|guangzhou) REGIONS="Guangzhou"; RETURN_CITIES="can" ;;
+  d|武汉|Wuhan|wuhan) REGIONS="Wuhan"; RETURN_CITIES="can" ;;
+  e|重庆|Chongqing|chongqing) REGIONS="Chongqing"; RETURN_CITIES="can" ;;
+  ""|f|all|全部) ;;
+  *) echo "--city 只接受 北京/上海/广州/武汉/重庆/all, 收到: $CITY" >&2; exit 1 ;;
+esac
+case "$CITY" in ""|f|all|全部) ;; *) echo "已选城市: $REGIONS (去程该城三网探针, 回程锚点 $RETURN_CITIES)" ;; esac
 
 [ "$DO_GO" = 0 ] && [ "$DO_RETURN" = 0 ] && { echo "--go-only 与 --return-only 不能同时用" >&2; exit 1; }
 
@@ -403,7 +425,7 @@ def select_by_regions(regions, probes):
                 if p["carrier"] == want and want not in seen_carrier and p["asn"] not in seen_asn:
                     picked.append(p); seen_carrier.add(want); seen_asn.add(p["asn"])
                     break
-            if len(picked) >= 2:
+            if len(picked) >= (3 if len(regions) == 1 else 2):
                 break
         for p in picked:
             locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
