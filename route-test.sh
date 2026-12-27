@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.14.0"
+VERSION="0.14.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -314,9 +314,41 @@ def gp_headers(extra=None):
     return h
 
 def fetch_probes():
-    req = urllib.request.Request("https://api.globalping.io/v1/probes", headers=gp_headers())
-    with urllib.request.urlopen(req, timeout=30) as r:
-        probes = json.load(r)
+    # 探针列表约 2.4MB, urllib 大响应偶发 IncompleteRead 截断; 优先 curl/wget, 兜底重试
+    import gzip, shutil
+    url = "https://api.globalping.io/v1/probes"
+    tok = os.environ.get("GLOBALPING_TOKEN", "").strip()
+    probes = None
+    for tool in ("curl", "wget"):
+        if not shutil.which(tool):
+            continue
+        cmd = (["curl", "-fsS", "--compressed", "-m", "30"] if tool == "curl"
+               else ["wget", "-qO-", "-T", "30"])
+        if tok:
+            cmd += (["-H", "Authorization: Bearer " + tok] if tool == "curl"
+                    else ["--header=Authorization: Bearer " + tok])
+        try:
+            raw = subprocess.check_output(cmd + [url], stderr=subprocess.DEVNULL)
+            probes = json.loads(raw)
+            break
+        except Exception:
+            pass
+    last = None
+    for attempt in range(5 if probes is None else 0):
+        try:
+            req = urllib.request.Request(url, headers=gp_headers({"Accept-Encoding": "gzip"}))
+            with urllib.request.urlopen(req, timeout=30) as r:
+                raw = r.read()
+                if r.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+            probes = json.loads(raw)
+            break
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+    else:
+        if probes is None:
+            raise last
     out = []
     for p in probes:
         loc = p.get("location", {})
