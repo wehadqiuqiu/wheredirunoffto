@@ -84,6 +84,21 @@ Environment variables `ROUTE_TEST_REGIONS` / `ROUTE_TEST_PROBES` / `ROUTE_TEST_R
 
 Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is enough, and it still runs without either (return path falls back to ping only). The script is POSIX sh and runs directly under Alpine/BusyBox ash — no bash needed. Or run `--doctor` first: it checks dependencies, ping permission, outbound HTTPS, and whether the machine is public-IP or NAT, and prints the apk/apt install command (the script itself never auto-installs).
 
+## How city selection works (important)
+
+- On a TTY it prompts first: a) Beijing b) Shanghai c) Guangzhou d) Wuhan e) Chongqing f) more cities… **Multi-select** (e.g. `ac` = Beijing+Guangzhou); Enter defaults to Guangzhou. The prompt works with `| tee result.txt` too (it talks to /dev/tty). For non-interactive use, pass `--city Guangzhou,Guilin` or `--city ac`. Non-TTY runs (pipes/cron) skip the prompt and default to five regions.
+- **Each selected city gets its own full set**: three-carrier inbound + three-carrier return (dual-stack) per city — cities are not merged into one set. The route map is paged by city with tabs on top; the text summary is grouped by city too.
+- **Inbound probes**: each city prefers its own residential three-carrier probes. If a carrier is missing locally, the **nearest city's** probe of that carrier fills in (a different city is fine) and the note says where it came from, e.g. "Guilin has no Unicom probe, filled from nearest Nanning". A selected city with no probes at all still gets a full page via fills.
+- **Single-stack probes / retries**: some probes are IPv4-only or IPv6-only and cannot measure the other stack (Globalping returns 422 etc.). When a measurement yields nothing, the script retries with the next-nearest same-carrier probes (up to 3), and anything still missing is noted in the summary and on the map — never silently dropped.
+- **Return anchors are only Beijing/Shanghai/Guangzhou**: NextTrace anchors exist in just those three cities. Each selected city's return path uses the nearest anchor (Guilin/Nanning/Wuhan/Chongqing → Guangzhou, Hangzhou/Nanjing → Shanghai, Tianjin/Jinan → Beijing), labeled as the anchor city. The return path is measured from the machine itself, not approximated by a stand-in probe.
+- **Measurement count and limits**: one city dual-stack = 18 inbound measurements (3 carriers × 2 stacks × traceroute+TCP); more cities take longer. Globalping's anonymous limit is 250 tests/hour, so repeated multi-city runs can hit it — misses are noted; set `GLOBALPING_TOKEN` to raise it to 500, or wait an hour.
+
+## What traces it leaves
+
+- **On the machine, almost none**: nothing installed, no config/firewall/sysctl changes, no service restarts (deps install only with explicit `--bootstrap`); the temp directory is removed on exit, including interrupts. What remains is the `result.txt` your `tee` wrote, the `route-test.html` from `--share/--html` (current directory, delete freely), and the command itself in shell history.
+- **On the network, unavoidable parts**: inbound must send the machine's full IP to Globalping (probes need a target) and leaves a measurement record there; hop ASN lookup sends hop IPs to ip-api.com (your own IP is not sent; `--no-asn` disables it); `--share` uploads the masked route map to temp.sh for ~3 days, viewable by anyone with the link — omit it to upload nothing. If you don't want Globalping to know the IP, use `--return-only`.
+- On the provider side it's just ordinary ping/traceroute traffic.
+
 ## Using it on small NAT boxes
 
 - A small NAT box usually has just one shared public entry IP plus a few mapped ports; the machine itself gets a private address, and many are single-stack. When the auto-detected address isn't public, inbound is skipped with an explanation in the summary — that's correct, don't mistake the provider gateway's route for the machine's own; the return path still measures as usual. The minority with a public IPv6 measure normally on that stack.
@@ -97,8 +112,8 @@ Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is en
 - The text ends with a **summary table**: direction / city / carrier / route quality (premium CMIN2, CN2 GIA, 9929 / good CN2 GT / plain 163, 4837, CMI / suspected HE detour) / latency / loss per route — screenshot just that part to share. Quality is judged from the hop ASN sequence, for reference only.
 - Inbound runs in parallel; dual-stack takes about 1–2 minutes. TCP latency is the median of 5 packets, with jitter reported.
 - Return path adds a large-packet ping set (1472B/1452B) besides the small-packet one; large packets failing or spiking usually means MTU/QoS issues.
-- A failed probe automatically retries once with another probe in the same city and carrier; hops are labeled with backbone names (e.g. NTT, HE, CMI), so detours are obvious at a glance.
-- Globalping anonymous limit is 250 tests/hour; set `GLOBALPING_TOKEN` to raise it to 500 (sent only as a request header, never printed).
+- A failed probe retries with the next-nearest same-carrier probes (up to 3); hops are labeled with backbone names (e.g. NTT, HE, CMI), so detours are obvious at a glance.
+- Route quality includes the Unicom 10099 tier; insufficient evidence is labeled "unknown" rather than guessed. Hop labels keep backbone names only, no city (geo databases mislabel broadcast segments, faking detours).
 
 If not a single measurement produced data, the script exits with code 3 (handy for scripting/CI); 0 means data was collected.
 
@@ -108,7 +123,7 @@ If not a single measurement produced data, the script exits with code 3 (handy f
 - Anchors showing 100% ping loss usually means ICMP filtering — look at the last visible mtr hop instead of declaring it down.
 - ICMP loss is not TCP loss; anchors and transit routers commonly rate-limit ICMP. Judge real loss by actual TCP traffic.
 - Routes vary a lot by time of day; a pretty off-peak result doesn't guarantee peak-hour performance. Run it again at peak and compare.
-- Probes are other people's home broadband, so single runs have variance; regions without probes are skipped with a note — check `--list-probes` for what's currently available.
+- Probes are other people's home broadband, so single runs have variance; cities without probes are filled from the nearest city with a note — check `--list-probes` for what's currently available.
 
 ## Development
 
