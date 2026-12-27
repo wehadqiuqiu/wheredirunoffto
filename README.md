@@ -63,6 +63,7 @@ chmod +x route-test.sh
                                 # NAT / 多 IP 时手动指定去程目标
 ./route-test.sh --html          # 额外生成图形化线路图 route-test.html
 ./route-test.sh --share         # 线路图上传 temp.sh 生成链接 (手机点开看, 约3天过期)
+./route-test.sh --no-trace      # 跑完删 result.txt/线路图/JSON, 本机不留文件
 ./route-test.sh --json=result.json  # 额外保存结构化结果 JSON
 ./route-test.sh --quick             # 快速模式: 只测 TCP 延迟 + 回程 ping, 不做逐跳
 ./route-test.sh --compare old.json  # 与上次 --json 结果对比延迟变化
@@ -95,7 +96,7 @@ chmod +x route-test.sh
 
 ## 会不会留痕
 
-- **机器上基本不留**: 不装软件、不改配置/防火墙/sysctl、不重启服务 (`--bootstrap` 显式开启才装依赖)；临时目录退出自动删除，中断也删。只留你命令里 tee 写的 `result.txt` 和 `--share/--html` 生成的 `route-test.html` (当前目录，删掉即可)，以及 shell 历史里的命令本身。
+- **机器上基本不留**: 不装软件、不改配置/防火墙/sysctl、不重启服务 (`--bootstrap` 显式开启才装依赖)；临时目录退出自动删除，中断也删。默认只留 tee 写的 `result.txt` 和 `--share/--html` 的 `route-test.html`；加 `--no-trace` 跑完自动删掉这些文件 (含 JSON)，本机不留文件。shell 历史里的命令脚本删不掉 (子进程管不了父 shell)，退出 SSH 前自己执行 `history -c; history -w` 再 `exit`；SSH 登录本身在系统日志 (auth.log/journal) 里有记录，那是系统留的、删它要 root 且不建议。
 - **网络上躲不掉的**: 去程必须把本机完整 IP 发给 Globalping (探针要知道测谁)，它平台上有测量记录；跳点 ASN 查询把跳点 IP 发给 ip-api.com (本机 IP 不发，`--no-asn` 可关)；`--share` 把打码后的线路图上传 temp.sh，链接约 3 天过期、拿到链接的人都能看，不加就不上传。不想让 Globalping 知道 IP，只能 `--return-only` 只测回程。
 - 商家/机房侧只是正常 ping/traceroute 流量，没有额外痕迹。
 
