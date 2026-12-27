@@ -44,7 +44,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.11.0"
+VERSION="0.11.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -175,8 +175,10 @@ for fam, dst in (("-4", "1.1.1.1"), ("-6", "2606:4700:4700::1111")):
         except Exception:
             pass
     if ip:
-        kind = "公网" if ipaddress.ip_address(ip).is_global else "私网/NAT"
-        print(f"IPv{fam[1]} 本机源地址 {ip} ({kind})")
+        addr = ipaddress.ip_address(ip)
+        kind = "公网" if addr.is_global else "私网/NAT"
+        masked = ".".join(ip.split(".")[:2]) + ".*.*" if addr.version == 4 else ":".join(addr.exploded.split(":")[:3]) + ":****"
+        print(f"IPv{fam[1]} 本机源地址 {masked} ({kind}, 已打码)")
     else:
         print(f"IPv{fam[1]} 取不到源地址 (无此栈或缺 ip 命令)")
 try:
@@ -514,7 +516,8 @@ def measure_one(name, target, masked, loc, nat=False):
         for h in res.get("hops", []):
             rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
             hip = h.get("resolvedAddress")
-            hops.append({"ip": masked if hip == target else hip,
+            _a = ipaddress.ip_address(hip)
+            hops.append({"ip": masked if hip == target or not _a.is_global else hip,
                          "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
         tcp_avg = tcp_loss = None
         if tcp_port > 0:
@@ -610,12 +613,12 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     pingopt=""; [ -n "$srcaddr" ] && pingopt="-I $srcaddr"
     pingfam=""; [ "$1" = 6 ] && pingfam="-6"
     if [ "$1" = 6 ] && command -v ping6 >/dev/null 2>&1; then
-      ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
-      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"; ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" || true; }
+      ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" | sed -E 's/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"; ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" | sed -E 's/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true; }
     elif command -v ping >/dev/null 2>&1; then
-      ping $pingfam $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
+      ping $pingfam $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" | sed -E 's/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
       pktsz=1472; [ "$1" = 6 ] && pktsz=1452
-      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping $pingfam $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true; }
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping $pingfam $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" | sed -E 's/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true; }
     else
       echo "没有 ping, 跳过 ping"
     fi
@@ -627,9 +630,9 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     if [ "$QUICK" = 1 ]; then
       echo "(quick 模式跳过逐跳)"
     elif command -v mtr >/dev/null 2>&1; then
-      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
+      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | sed -E 's/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
     elif command -v traceroute >/dev/null 2>&1; then
-      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
+      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | sed -E 's/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
     else
       echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
     fi
@@ -750,6 +753,15 @@ def segments(hops):
             segs.append((lab, h["rtt"]))
     return segs
 
+def mask_hop(ip):
+    try:
+        addr = ipaddress.ip_address(ip)
+    except Exception:
+        return ip
+    if addr.is_global:
+        return ip
+    return ".".join(ip.split(".")[:2]) + ".*.*" if addr.version == 4 else ":".join(addr.exploded.split(":")[:3]) + ":****"
+
 def parse_return(path):
     text = open(path, encoding="utf-8", errors="ignore").read()
     hops, ping_avg, ping_loss = [], None, None
@@ -763,7 +775,7 @@ def parse_return(path):
         # mtr -r:  1.|-- host  0.0%  10  1.0  1.1  1.0  1.2  0.1
         mm = re.match(r"\s*\d+\.\|--\s+(\S+)\s+([\d.]+)%\s+\d+\s+[\d.]+\s+([\d.]+)", line)
         if mm and mm.group(1) != "???":
-            hops.append({"ip": mm.group(1), "rtt": float(mm.group(3)),
+            hops.append({"ip": mask_hop(mm.group(1)), "rtt": float(mm.group(3)),
                          "loss": float(mm.group(2))})
             continue
         # traceroute:  3  host (1.2.3.4)  5.1 ms  /  BusyBox:  3  1.2.3.4  5.1 ms
@@ -771,7 +783,7 @@ def parse_return(path):
         if not mm:
             mm = re.match(r"\s*\d+\s+([0-9a-fA-F]*:[0-9a-fA-F.:]+|\d+\.\d+\.\d+\.\d+)\s+([\d.]+)\s*ms", line)
         if mm:
-            hops.append({"ip": mm.group(1), "rtt": float(mm.group(2)), "loss": None})
+            hops.append({"ip": mask_hop(mm.group(1)), "rtt": float(mm.group(2)), "loss": None})
     return hops, ping_avg, ping_loss
 
 ret_rows = []
