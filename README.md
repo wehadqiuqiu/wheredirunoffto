@@ -59,6 +59,9 @@ chmod +x route-test.sh
 ./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
                                     # 回程绑定源地址 (双网卡/多 IP 时测节点实际出口)
 ./route-test.sh --version           # 打印版本
+./route-test.sh --doctor            # 环境体检 (依赖/权限/出站/NAT 形态)
+./route-test.sh --bootstrap         # 缺核心依赖时用 apk/apt 安装 (显式开启才装)
+./route-test.sh --nat4              # 强制 IPv4 按 NAT 处理 (--nat6/--nat 同理)
 ./route-test.sh --list-probes   # 看当前国内三网可用探针
 ./route-test.sh --dry-run       # 只看将选用的探针, 不发测量
 ```
