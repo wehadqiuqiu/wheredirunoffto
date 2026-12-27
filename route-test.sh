@@ -29,6 +29,7 @@
 #   ./route-test.sh --nat6             # 同上, IPv6; --nat 两栈都强制
 #   ./route-test.sh --html             # 额外生成图形化线路图 route-test.html
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
+#   ./route-test.sh --no-trace        # 跑完删除 result.txt/线路图/JSON, 机器上不留文件 (网络记录删不掉, 见 README)
 #   ./route-test.sh --share            # 线路图上传 temp.sh 生成链接 (手机点开看, 约3天过期; 默认不上传)
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
 #   ./route-test.sh --tcp-port 8443    # 去程 TCP 延迟测的端口 (默认 443, 0 或 --no-tcp 关闭)
@@ -46,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.20.1"
+VERSION="0.21.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -62,6 +63,7 @@ LIST_PROBES=0
 DRY_RUN=0
 HTML_FILE=""
 SHARE=0
+NO_TRACE=0
 JSON_FILE=""
 TCP_PORT=443
 LOOKUP_ASN=1
@@ -75,7 +77,13 @@ DOCTOR=0
 BOOTSTRAP=0
 DATA_DIR="$(mktemp -d)" || { echo "mktemp 失败, 无法创建临时目录" >&2; exit 1; }
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || { echo "临时目录不可用" >&2; exit 1; }
-trap 'rm -rf "$DATA_DIR"' EXIT
+cleanup() {
+  rm -rf "$DATA_DIR"
+  if [ "$NO_TRACE" = "1" ]; then
+    rm -f result.txt ${HTML_FILE:+"$HTML_FILE"} ${JSON_FILE:+"$JSON_FILE"}
+  fi
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 while [ $# -gt 0 ]; do
@@ -101,6 +109,7 @@ while [ $# -gt 0 ]; do
     --target6=*) TARGET6="${1#--target6=}" ;;
     --html) HTML_FILE="route-test.html" ;;
     --html=*) HTML_FILE="${1#--html=}" ;;
+    --no-trace) NO_TRACE=1 ;;
     --share) SHARE=1; [ -n "$HTML_FILE" ] || HTML_FILE="route-test.html" ;;
     --json) JSON_FILE="route-test.json" ;;
     --json=*) JSON_FILE="${1#--json=}" ;;
@@ -1249,6 +1258,7 @@ fi
 
 echo
 echo "=== 完成 ==="
+[ "$NO_TRACE" = "1" ] && echo "已清除本机文件; shell 历史脚本删不掉, 退出前执行: history -c; history -w  (再 exit)"
 echo "判读提醒: 去程 traceroute 总延迟是往返值, 不是单程;"
 echo "锚点 ping 100% 丢包多为 ICMP 过滤, 看 mtr 末可见跳; ICMP 丢包不等于 TCP 丢包。"
 [ "${SUMMARY_EXIT:-0}" = 0 ] || exit "$SUMMARY_EXIT"
