@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.20.0"
+VERSION="0.20.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -443,11 +443,12 @@ CITY_COORDS = {"Beijing": (39.9, 116.4), "Shanghai": (31.2, 121.5), "Guangzhou":
 
 def nearest_probe(probes, city, carrier, exclude=None):
     """缺网补齐: 全国同运营商探针里离该城最近的 (不同城市没关系, 备注来源)"""
+    excl = exclude if isinstance(exclude, set) else ({exclude} if exclude else set())
     cand = [p for p in probes if p["carrier"] == carrier and p.get("lat") is not None
-            and not (exclude and p["city"] == exclude[0] and p["asn"] == exclude[1])]
+            and (p["city"], p["asn"]) not in excl]
     if not cand:
         cand = [p for p in probes if p["carrier"] == carrier
-                and not (exclude and p["city"] == exclude[0] and p["asn"] == exclude[1])]
+                and (p["city"], p["asn"]) not in excl]
         return cand[0] if cand else None
     base = CITY_COORDS.get(city)
     if not base:
@@ -771,24 +772,23 @@ if jobs:
         results = list(ex.map(lambda j: measure_one(*j), jobs))
     for (name, target, masked, loc, nat), (row, text) in zip(jobs, results):
         print(text)
-        if row is None or (os.environ.get("QUICK") != "1"
-                           and not row.get("hops") and row.get("tcp_avg") is None):
-            # 同城同网优先, 没有就换其他城市同网 (有些探针只有单栈, 另一栈测不了)
-            alt = next((pp for pp in probes
-                        if pp["city"] == loc["city"]
-                        and pp["carrier"] == carrier_of(loc["asn"])
-                        and pp["asn"] != loc["asn"]), None)
-            if alt is None:
-                alt = nearest_probe(probes, loc.get("group", loc["city"]),
-                                    carrier_of(loc["asn"]), exclude=(loc["city"], loc["asn"]))
-            if alt:
-                print(f"\n探针 {loc['city']} AS{loc['asn']} {name} 无结果, 换 "
-                      f"{alt['city']} AS{alt['asn']} 同运营商重试...")
-                row, text = measure_one(name, target, masked,
-                                        {"country": "CN", "city": alt["city"],
-                                         "asn": alt["asn"], "limit": 1,
-                                         "group": loc.get("group", loc["city"])}, nat)
-                print(text)
+        _tried = {(loc["city"], loc["asn"])}
+        for _attempt in range(3):
+            if not (row is None or (os.environ.get("QUICK") != "1"
+                                    and not row.get("hops") and row.get("tcp_avg") is None)):
+                break
+            alt = nearest_probe(probes, loc.get("group", loc["city"]),
+                                carrier_of(loc["asn"]), exclude=_tried)
+            if not alt:
+                break
+            print(f"\n探针 {loc['city']} AS{loc['asn']} {name} 无结果, 换最近的 "
+                  f"{alt['city']} AS{alt['asn']} 同运营商重试...")
+            _tried.add((alt["city"], alt["asn"]))
+            row, text = measure_one(name, target, masked,
+                                    {"country": "CN", "city": alt["city"],
+                                     "asn": alt["asn"], "limit": 1,
+                                     "group": loc.get("group", loc["city"])}, nat)
+            print(text)
         if row:
             rows.append(row)
 _groups = []
