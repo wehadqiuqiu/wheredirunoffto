@@ -46,6 +46,7 @@ chmod +x route-test.sh
 ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
                                 # 自定义去程探针 (城市:ASN, 优先级最高)
 ./route-test.sh --return-cities pek,sha,can
+./route-test.sh --return-all       # 回程三城全测 (北京+上海+广州, 默认只测广州)
                                 # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # NAT / 多 IP 时手动指定去程目标
