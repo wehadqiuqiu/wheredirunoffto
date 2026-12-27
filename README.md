@@ -12,7 +12,7 @@
 
 双栈三网去回程测试：在 VPS 本机运行，测 IPv4 + IPv6 双栈到国内三网（电信 / 联通 / 移动）的去程和回程，自动生成图形化线路图。
 
-- **去程**：调用 [Globalping](https://globalping.io) 国内探针对本机 IP 做 traceroute。默认 5 个常见地区（北京 / 上海 / 广州 / 武汉 / 重庆），每地区自动从当前在线探针里挑三网家宽探针（排除机房探针），最多 2 个、优先不同运营商。探针会上下线，脚本每次运行实时选，不写死某个探针。
+- **去程**：调用 [Globalping](https://globalping.io) 国内探针对本机 IP 做 traceroute。终端运行时弹城市选项（北京/上海/广州/武汉/重庆/其他城市，可多选，默认广州），自动从当前在线探针里挑三网家宽探针（排除机房探针），缺哪网从其他城市补齐并备注；非终端运行默认五地区。探针会上下线，脚本每次运行实时选，不写死某个探针。
 - **回程**：本机 `ping` + `mtr`/`traceroute` 到三网锚点（NextTrace 维护，分别落在电信 163、联通 4837、移动 CMNET）。默认广州，可选北京 / 上海 / 广州任意组合。
 - 默认只读测试：不安装软件、不改配置 / 防火墙 / sysctl / qdisc、不重启服务（只有显式加 `--bootstrap` 才装依赖）。
 - 加 `--html` 会额外生成自包含的图形化线路图（节点 + 连线 + 段间延迟 + 总延迟），浏览器打开即可看、截图分享；加 `--share` 会上传到 temp.sh 生成链接（约 3 天过期，手机点开看；默认不上传），不依赖任何外部资源。
@@ -51,7 +51,7 @@ chmod +x route-test.sh
 ./route-test.sh --go-only       # 只测去程
 ./route-test.sh --return-only   # 只测回程
 
-./route-test.sh --city 广州     # 只测一座城市: 去程该城三网探针 + 回程同城锚点 (终端运行时也会弹 a-f 选项)
+./route-test.sh --city 广州,桂林 # 选城市可多选 (也可 --city ac; 终端运行时弹 a-f 选项, 默认广州)
 ./route-test.sh --regions 北京,上海,成都
                                 # 自定义去程地区 (中英文都行)
 ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
@@ -68,7 +68,7 @@ chmod +x route-test.sh
 ./route-test.sh --compare old.json  # 与上次 --json 结果对比延迟变化
 ./route-test.sh --tcp-port 8443     # 去程 TCP 延迟测的端口 (默认 443, 节点端口不是 443 时改这个)
 ./route-test.sh --no-tcp            # 不测 TCP 延迟
-./route-test.sh --no-asn            # 不查跳点 ASN (默认查 ip-api 标骨干网名/城市)
+./route-test.sh --no-asn            # 不查跳点 ASN (默认查 ip-api 标骨干网名)
 ./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
                                     # 回程绑定源地址 (双网卡/多 IP 时测节点实际出口)
 ./route-test.sh --help              # 完整用法
@@ -95,9 +95,9 @@ chmod +x route-test.sh
 ## 输出
 
 - 文本末尾有**结论摘要表**：每条线路的方向/城市/运营商/线路定性（精品 CMIN2、CN2 GIA、9929 / 优质 CN2 GT / 普通 163、4837、CMI / 疑似绕路 HE）/延迟/丢包，截图发群截这一段就够。定性按跳点 ASN 序列判定，仅供参考。
-- 去程并行测量，五地区双栈约 1–2 分钟；TCP 延迟测 5 包取中位数并报抖动。
+- 去程并行测量，双栈约 1–2 分钟；TCP 延迟测 5 包取中位数并报抖动。
 - 回程除小包 ping 外加一组大包 ping（1472B/1452B），大包不通或延迟异常多为 MTU/QoS 问题。
-- 探针失败自动换同城同运营商的另一个探针重试一次；跳点标城市（如东京·NTT、洛杉矶·HE），绕路一眼可见。
+- 探针失败自动换同城同运营商的另一个探针重试一次；跳点标骨干网名（如 NTT、HE、CMI），绕路一眼可见。
 - Globalping 匿名限额 250 tests/小时；有 token 可设环境变量 `GLOBALPING_TOKEN` 提高到 500（只进请求头，不打印）。
 
 一条测量数据都没拿到时脚本以退出码 3 结束（方便脚本/CI 判断），正常拿到数据为 0。
