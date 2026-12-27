@@ -20,6 +20,7 @@
 #                                      # 自定义探针 (城市:ASN, 逗号分隔, 优先级最高)
 #   ./route-test.sh --return-cities pek,sha,can
 #                                      # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
+#   ./route-test.sh --return-all       # 回程三城全测 (北京+上海+广州, 同 --return-cities pek,sha,can)
 #   ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
 #                                      # NAT/多IP 时手动指定去程目标 (默认自动取本机公网IP)
 #                                      # NAT 鸡填商家给的公网入口 IP, --tcp-port 填映射后的外部端口
@@ -43,7 +44,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.9.0"
+VERSION="0.10.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -87,6 +88,7 @@ while [ $# -gt 0 ]; do
     --probes=*) PROBES="${1#--probes=}" ;;
     --return-cities) shift; [ $# -gt 0 ] || { echo "--return-cities 缺值" >&2; exit 1; }; RETURN_CITIES="$1" ;;
     --return-cities=*) RETURN_CITIES="${1#--return-cities=}" ;;
+    --return-all) RETURN_CITIES="pek,sha,can" ;;
     --target4) shift; [ $# -gt 0 ] || { echo "--target4 缺值" >&2; exit 1; }; TARGET4="$1" ;;
     --target4=*) TARGET4="${1#--target4=}" ;;
     --target6) shift; [ $# -gt 0 ] || { echo "--target6 缺值" >&2; exit 1; }; TARGET6="$1" ;;
