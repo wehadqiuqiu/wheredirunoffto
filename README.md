@@ -20,7 +20,7 @@
 
 ## 用法
 
-带线路图链接 (推荐, 手机点开看):
+带线路图链接 (推荐):
 
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) --share | tee "wheredirunoffto-$(date +%Y%m%d-%H%M%S).txt"
