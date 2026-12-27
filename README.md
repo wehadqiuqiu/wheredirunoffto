@@ -51,6 +51,7 @@ chmod +x route-test.sh
 ./route-test.sh --go-only       # 只测去程
 ./route-test.sh --return-only   # 只测回程
 
+./route-test.sh --city 广州     # 只测一座城市: 去程该城三网探针 + 回程同城锚点 (终端运行时也会弹 a-f 选项)
 ./route-test.sh --regions 北京,上海,成都
                                 # 自定义去程地区 (中英文都行)
 ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
