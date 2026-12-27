@@ -59,6 +59,13 @@ chmod +x route-test.sh
 
 依赖：`python3`、`ip`（iproute2）、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。NAT 机器自动取到的地址不是公网 IP 时去程会跳过并提示，用 `--target4` / `--target6` 指定公网 IP 即可。
 
+## 输出
+
+- 文本末尾有**结论摘要表**：每条线路的方向/城市/运营商/线路定性（精品 CMIN2、CN2 GIA、9929 / 优质 CN2 GT / 普通 163、4837、CMI / 疑似绕路 HE）/延迟/丢包，截图发群截这一段就够。定性按跳点 ASN 序列判定，仅供参考。
+- 去程并行测量，五地区双栈约 1–2 分钟；TCP 延迟测 5 包取中位数并报抖动。
+- 回程除小包 ping 外加一组大包 ping（1472B/1452B），大包不通或延迟异常多为 MTU/QoS 问题。
+- Globalping 匿名限额 250 tests/小时；有 token 可设环境变量 `GLOBALPING_TOKEN` 提高到 500（只进请求头，不打印）。
+
 ## 判读提醒
 
 - 去程 traceroute 的总延迟是**往返值**，不是单程，不要和回程延迟相加。

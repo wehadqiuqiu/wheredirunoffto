@@ -26,6 +26,8 @@
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
 #   ./route-test.sh --tcp-port 8443    # 去程 TCP 延迟测的端口 (默认 443, 0 或 --no-tcp 关闭)
+#   ./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
+#                                      # 回程绑定源地址 (双网卡/多IP 时测节点实际出口)
 #   ./route-test.sh --no-asn           # 不查跳点 ASN (默认批量查 ip-api 标骨干网名)
 #   ./route-test.sh --list-probes      # 列出当前国内三网可用探针
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
@@ -48,6 +50,8 @@ HTML_FILE=""
 JSON_FILE=""
 TCP_PORT=443
 LOOKUP_ASN=1
+SOURCE4=""
+SOURCE6=""
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
 while [ $# -gt 0 ]; do
@@ -76,6 +80,10 @@ while [ $# -gt 0 ]; do
     --tcp-port=*) TCP_PORT="${1#--tcp-port=}" ;;
     --no-tcp) TCP_PORT=0 ;;
     --no-asn) LOOKUP_ASN=0 ;;
+    --source4) shift; [ $# -gt 0 ] || { echo "--source4 缺值" >&2; exit 1; }; SOURCE4="$1" ;;
+    --source4=*) SOURCE4="${1#--source4=}" ;;
+    --source6) shift; [ $# -gt 0 ] || { echo "--source6 缺值" >&2; exit 1; }; SOURCE6="$1" ;;
+    --source6=*) SOURCE6="${1#--source6=}" ;;
     --list-probes) LIST_PROBES=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help) grep '^#[^!]' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -135,8 +143,16 @@ def carrier_of(asn):
             return name
     return None
 
+def gp_headers(extra=None):
+    h = dict(extra or {})
+    tok = os.environ.get("GLOBALPING_TOKEN", "").strip()
+    if tok:
+        h["Authorization"] = "Bearer " + tok
+    return h
+
 def fetch_probes():
-    with urllib.request.urlopen("https://api.globalping.io/v1/probes", timeout=30) as r:
+    req = urllib.request.Request("https://api.globalping.io/v1/probes", headers=gp_headers())
+    with urllib.request.urlopen(req, timeout=30) as r:
         probes = json.load(r)
     out = []
     for p in probes:
@@ -249,80 +265,88 @@ for s in os.environ.get("STACKS", "4 6").split():
     except Exception as e:
         print(f"\n=== IPv{s} 本机地址获取失败, 跳过: {e} ===")
 
-rows = []
-for name, target, masked in targets:
-    for loc in locs:
-        print(f"\n=== 去程 {name} {loc['city']} AS{loc['asn']} -> 本机 {masked} ===")
-        body = {"type": "traceroute", "target": target, "locations": [loc]}
+def measure_one(name, target, masked, loc):
+    out = [f"\n=== 去程 {name} {loc['city']} AS{loc['asn']} -> 本机 {masked} ==="]
+    def create(body):
         req = urllib.request.Request("https://api.globalping.io/v1/measurements",
-            data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                created = json.load(r)
-        except urllib.error.HTTPError as e:
-            print("Globalping 创建失败 (探针可能已下线或不支持该协议栈)", e.code)
-            continue
-        except Exception as e:
-            print("Globalping 请求失败:", e)
-            continue
-        mid = created["id"]
-        print("measurement", mid)
+            data=json.dumps(body).encode(), headers=gp_headers({"Content-Type": "application/json"}))
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)["id"]
+    def poll(mid, tries=60):
         data = {"status": "unknown", "results": []}
-        for _ in range(60):
+        for _ in range(tries):
             time.sleep(2)
-            try:
-                with urllib.request.urlopen(
-                        f"https://api.globalping.io/v1/measurements/{mid}", timeout=30) as r:
-                    data = json.load(r)
-            except Exception as e:
-                print("Globalping 查询失败:", e)
-                break
+            req = urllib.request.Request(
+                f"https://api.globalping.io/v1/measurements/{mid}", headers=gp_headers())
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.load(r)
             if data["status"] != "in-progress":
                 break
-        print("status", data["status"])
-        for item in data.get("results", []):
-            probe, res = item["probe"], item["result"]
-            print(f"\n--- {name} {probe['city']} AS{probe['asn']} {probe['network']} {res['status']} ---")
-            print((res.get("rawOutput") or str(res)).replace(target, masked))
-            hops = []
-            for h in res.get("hops", []):
-                rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
-                hops.append({"ip": h.get("resolvedAddress"),
-                             "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
-            tcp_avg = tcp_loss = None
-            tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
-            if tcp_port > 0:
-                tbody = {"type": "ping", "target": target, "locations": [loc],
-                         "measurementOptions": {"protocol": "TCP",
-                                                "port": tcp_port, "packets": 3}}
-                treq = urllib.request.Request(
-                    "https://api.globalping.io/v1/measurements",
-                    data=json.dumps(tbody).encode(),
-                    headers={"Content-Type": "application/json"})
-                try:
-                    with urllib.request.urlopen(treq, timeout=30) as r:
-                        tmid = json.load(r)["id"]
-                    for _ in range(30):
-                        time.sleep(2)
-                        with urllib.request.urlopen(
-                                f"https://api.globalping.io/v1/measurements/{tmid}",
-                                timeout=30) as r:
-                            tdata = json.load(r)
-                        if tdata["status"] != "in-progress":
-                            break
-                    stats = tdata["results"][0]["result"].get("stats", {})
-                    tcp_avg, tcp_loss = stats.get("avg"), stats.get("loss")
-                    if tcp_avg is not None:
-                        print(f"TCP {tcp_port} 延迟: {tcp_avg:.0f}ms (丢包 {tcp_loss:.0f}%)")
-                    else:
-                        print(f"TCP {tcp_port} 无回复 (端口未开或被过滤, 可用 --tcp-port 换节点端口)")
-                except Exception as e:
-                    print("TCP 延迟测量失败:", e)
-            rows.append({"stack": name, "city": probe["city"], "asn": probe["asn"],
-                         "network": probe["network"],
-                         "carrier": carrier_of(probe["asn"]) or "",
-                         "target": masked, "status": res["status"], "hops": hops,
-                         "tcp_avg": tcp_avg, "tcp_loss": tcp_loss})
+        return data
+    try:
+        mid = create({"type": "traceroute", "target": target, "locations": [loc]})
+    except urllib.error.HTTPError as e:
+        out.append(f"Globalping 创建失败 (探针可能已下线或不支持该协议栈) {e.code}")
+        return None, "\n".join(out)
+    except Exception as e:
+        out.append(f"Globalping 请求失败: {e}")
+        return None, "\n".join(out)
+    out.append(f"measurement {mid}")
+    try:
+        data = poll(mid)
+    except Exception as e:
+        out.append(f"Globalping 查询失败: {e}")
+        return None, "\n".join(out)
+    out.append(f"status {data['status']}")
+    row = None
+    for item in data.get("results", []):
+        probe, res = item["probe"], item["result"]
+        out.append(f"\n--- {name} {probe['city']} AS{probe['asn']} {probe['network']} {res['status']} ---")
+        out.append((res.get("rawOutput") or str(res)).replace(target, masked))
+        hops = []
+        for h in res.get("hops", []):
+            rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
+            hops.append({"ip": h.get("resolvedAddress"),
+                         "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
+        tcp_avg = tcp_loss = None
+        tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
+        if tcp_port > 0:
+            try:
+                tmid = create({"type": "ping", "target": target, "locations": [loc],
+                               "measurementOptions": {"protocol": "TCP",
+                                                      "port": tcp_port, "packets": 5}})
+                tdata = poll(tmid, tries=30)
+                tres = tdata["results"][0]["result"]
+                stats = tres.get("stats", {})
+                tcp_avg, tcp_loss = stats.get("avg"), stats.get("loss")
+                rtts = sorted(t["rtt"] for t in tres.get("timings", []) if "rtt" in t)
+                if rtts:
+                    tcp_avg = rtts[len(rtts) // 2]
+                if tcp_avg is not None:
+                    jitter = (max(rtts) - min(rtts)) if len(rtts) > 1 else 0
+                    out.append(f"TCP {tcp_port} 延迟中位数: {tcp_avg:.0f}ms "
+                               f"(抖动 {jitter:.0f}ms, 丢包 {tcp_loss:.0f}%)")
+                else:
+                    out.append(f"TCP {tcp_port} 无回复 (端口未开或被过滤, 可用 --tcp-port 换节点端口)")
+            except Exception as e:
+                out.append(f"TCP 延迟测量失败: {e}")
+        row = {"stack": name, "city": probe["city"], "asn": probe["asn"],
+               "network": probe["network"],
+               "carrier": carrier_of(probe["asn"]) or "",
+               "target": masked, "status": res["status"], "hops": hops,
+               "tcp_avg": tcp_avg, "tcp_loss": tcp_loss}
+    return row, "\n".join(out)
+
+from concurrent.futures import ThreadPoolExecutor
+jobs = [(name, target, masked, loc) for name, target, masked in targets for loc in locs]
+rows = []
+if jobs:
+    print(f"\n去程共 {len(jobs)} 条, 并行测量中 (探针多时约 1-2 分钟)...")
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for row, text in ex.map(lambda j: measure_one(*j), jobs):
+            print(text)
+            if row:
+                rows.append(row)
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w") as f:
     json.dump(rows, f, ensure_ascii=False)
 PY
@@ -348,15 +372,24 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     rfile="$DATA_DIR/return-$1-$city-$3.txt"
     : > "$rfile"
     printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$cityname" "$2" "$3" "$rfile" >> "$DATA_DIR/return-index.tsv"
-    if command -v ping >/dev/null 2>&1; then
-      ping -$1 -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
+    srcaddr=""; [ "$1" = 4 ] && srcaddr="$SOURCE4"; [ "$1" = 6 ] && srcaddr="$SOURCE6"
+    pingopt=""; [ -n "$srcaddr" ] && pingopt="-I $srcaddr"
+    if [ "$1" = 6 ] && command -v ping6 >/dev/null 2>&1; then
+      ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
+      echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"
+      ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" || true
+    elif command -v ping >/dev/null 2>&1; then
+      ping -$1 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
+      pktsz=1472; [ "$1" = 6 ] && pktsz=1452
+      echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"
+      ping -$1 $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true
     else
       echo "没有 ping, 跳过 ping"
     fi
     if command -v mtr >/dev/null 2>&1; then
-      mtr -$1 -r -c 10 "$host" 2>&1 | tee -a "$rfile" || true
+      mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     elif command -v traceroute >/dev/null 2>&1; then
-      traceroute -$1 -w 2 -q 2 -m 30 "$host" 2>&1 | tee -a "$rfile" || true
+      traceroute -$1 -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     else
       echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
     fi
@@ -364,7 +397,7 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
 done
 fi
 
-if [ -n "$HTML_FILE" ] || [ -n "$JSON_FILE" ]; then
+if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
 DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" python3 - <<'PYEOF'
 import html, ipaddress, json, os, re, time, urllib.request
 
@@ -390,7 +423,7 @@ PREFIXES = [
 ]
 
 ASN_NAMES = {4134: "CT-163", 4809: "CN2", 4837: "CU-4837", 9929: "CU-9929",
-             9808: "CMNET", 58453: "CMI", 6939: "HE", 2914: "NTT", 2497: "IIJ",
+             9808: "CMNET", 58453: "CMI", 58807: "CMIN2", 6939: "HE", 2914: "NTT", 2497: "IIJ",
              17676: "SoftBank", 3356: "Lumen", 174: "Cogent", 1299: "Arelion",
              3257: "GTT", 3491: "PCCW", 6453: "Tata", 9002: "RETN",
              4651: "PCCW", 4637: "Telstra", 7473: "Singtel", 4775: "Globe",
@@ -418,7 +451,7 @@ def lookup_asns(rows_list):
         body = json.dumps([{"query": ip, "fields": "query,as,org"}
                            for ip in ips[:100]]).encode()
         req = urllib.request.Request("http://ip-api.com/batch", data=body,
-                                     headers={"Content-Type": "application/json"})
+                                     headers=gp_headers({"Content-Type": "application/json"}))
         with urllib.request.urlopen(req, timeout=20) as resp:
             for item in json.load(resp):
                 m = re.match(r"AS(\d+)", item.get("as", ""))
@@ -500,12 +533,50 @@ if os.path.exists(idx):
                          "ping_avg": avg, "ping_loss": loss})
 
 ASN_MAP = lookup_asns(go_rows + ret_rows)
+def quality(segs, total_ms):
+    names = [n for n, _ in segs]
+    if "CMIN2" in names:
+        return "精品 CMIN2"
+    if "CN2" in names and "CT-163" not in names:
+        return "精品 CN2 GIA"
+    if "CN2" in names:
+        return "优质 CN2 GT"
+    if "CU-9929" in names:
+        return "精品 9929"
+    if "HE" in names and total_ms and total_ms > 180:
+        return "疑似绕路 HE"
+    for n in ("CT-163", "CU-4837", "CMI"):
+        if n in names:
+            return "普通 " + n
+    return "国际段 " + "/".join(names[-2:]) if names else "无数据"
+
 result = {"generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
           "go": go_rows, "return": ret_rows}
 if os.environ.get("JSON_FILE"):
     with open(os.environ["JSON_FILE"], "w") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
     print("JSON 已保存:", os.environ["JSON_FILE"])
+
+print("\n=== 结论摘要 (线路定性仅供参考, 需结合逐跳人工判断) ===")
+for stack in ("IPv4", "IPv6"):
+    for r in go_rows:
+        if r["stack"] != stack:
+            continue
+        segs = segments(r["hops"])
+        total = segs[-1][1] if segs else None
+        tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None else ""
+        print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
+              f'{total:.0f}ms{tcp}' if total else
+              f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据')
+    for r in ret_rows:
+        if r["stack"] != stack:
+            continue
+        segs = segments(r["hops"])
+        total = r["ping_avg"] if r["ping_avg"] is not None else (segs[-1][1] if segs else None)
+        loss = f' 丢包{r["ping_loss"]:.0f}%' if r.get("ping_loss") else ""
+        print(f'{stack} 回程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
+              f'{total:.0f}ms{loss}' if total else
+              f'{stack} 回程 {r["city"]}{r["carrier"]:<3} 无数据')
 
 if not os.environ.get("HTML_FILE"):
     raise SystemExit(0)
@@ -538,23 +609,24 @@ for stack in ("IPv4", "IPv6"):
     for r in grows:
         segs = segments(r["hops"])
         total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
-        note = ""
+        note = quality(segs, segs[-1][1] if segs else None)
         if r.get("tcp_avg") is not None:
-            note = f'TCP 延迟 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
+            note += f' · TCP 中位数 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
         body.append(row_html(f'{r["city"]} {r["carrier"]}', f'AS{r["asn"]}',
                              segs, "本机 " + r["target"], total, note))
     if rrows:
         body.append(f"<h2>{stack} 回程</h2>")
         for r in rrows:
             segs = segments(r["hops"])
+            q = quality(segs, r["ping_avg"] or (segs[-1][1] if segs else None))
             if r["ping_avg"] is not None:
                 total = f'{r["ping_avg"]:.0f}ms'
-                note = f'ping 丢包 {r["ping_loss"]:.0f}%' if r["ping_loss"] else ""
+                note = q + (f' · ping 丢包 {r["ping_loss"]:.0f}%' if r["ping_loss"] else "")
             elif segs:
                 total = f'≈{segs[-1][1]:.0f}ms'
-                note = "锚点未回 ping (多为 ICMP 过滤), 总延迟取 mtr 末可见跳"
+                note = q + " · 锚点未回 ping (多为 ICMP 过滤), 总延迟取 mtr 末可见跳"
             else:
-                total, note = "无数据", ""
+                total, note = "无数据", q
             body.append(row_html("本机", "", segs,
                                  f'{r["city"]}{r["carrier"]}锚点', total, note))
     sections.append('<section>' + "".join(body) + "</section>")
