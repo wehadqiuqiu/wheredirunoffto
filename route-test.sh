@@ -27,9 +27,9 @@
 #                                      # NAT 鸡填商家给的公网入口 IP, --tcp-port 填映射后的外部端口
 #   ./route-test.sh --nat4             # 强制按 NAT 处理 IPv4 去程 (本机地址看着像公网但端口是共享时)
 #   ./route-test.sh --nat6             # 同上, IPv6; --nat 两栈都强制
-#   ./route-test.sh --html             # 额外生成图形化线路图 route-test.html
+#   ./route-test.sh --html             # 额外生成图形化线路图 wheredirunoffto-日期时间.html
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
-#   ./route-test.sh --no-trace        # 跑完删除 result.txt/线路图/JSON, 机器上不留文件 (网络记录删不掉, 见 README)
+#   ./route-test.sh --no-trace        # 跑完删除 wheredirunoffto-日期时间.txt/线路图/JSON, 机器上不留文件 (网络记录删不掉, 见 README)
 #   ./route-test.sh --share            # 线路图上传 temp.sh 生成链接 (手机点开看, 约3天过期; 默认不上传)
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
 #   ./route-test.sh --tcp-port 8443    # 去程 TCP 延迟测的端口 (默认 443, 0 或 --no-tcp 关闭)
@@ -44,10 +44,10 @@
 #   ./route-test.sh --doctor           # 只做环境体检 (依赖/权限/出站/NAT 形态), 不发测量
 #   ./route-test.sh --bootstrap        # 缺核心依赖时先用 apk/apt 装 (显式开启才装, 默认不装)
 # 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
-# 保存结果: ./route-test.sh | tee result.txt
+# 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.21.0"
+VERSION="0.21.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -61,6 +61,7 @@ TARGET4=""
 TARGET6=""
 LIST_PROBES=0
 DRY_RUN=0
+RUN_TS=$(date +%Y%m%d-%H%M%S)
 HTML_FILE=""
 SHARE=0
 NO_TRACE=0
@@ -78,10 +79,15 @@ BOOTSTRAP=0
 DATA_DIR="$(mktemp -d)" || { echo "mktemp 失败, 无法创建临时目录" >&2; exit 1; }
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || { echo "临时目录不可用" >&2; exit 1; }
 cleanup() {
-  rm -rf "$DATA_DIR"
   if [ "$NO_TRACE" = "1" ]; then
-    rm -f result.txt ${HTML_FILE:+"$HTML_FILE"} ${JSON_FILE:+"$JSON_FILE"}
+    rm -f ${HTML_FILE:+"$HTML_FILE"} ${JSON_FILE:+"$JSON_FILE"}
+    # 只删本次运行新产生的 wheredirunoffto-*.txt (tee 写的), 不动已有的任何文件
+    for f in wheredirunoffto-*.txt; do
+      [ -e "$f" ] || continue
+      [ "$f" -nt "$DATA_DIR/marker" ] && rm -f "$f"
+    done
   fi
+  rm -rf "$DATA_DIR"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -107,11 +113,11 @@ while [ $# -gt 0 ]; do
     --target4=*) TARGET4="${1#--target4=}" ;;
     --target6) shift; [ $# -gt 0 ] || { echo "--target6 缺值" >&2; exit 1; }; TARGET6="$1" ;;
     --target6=*) TARGET6="${1#--target6=}" ;;
-    --html) HTML_FILE="route-test.html" ;;
+    --html) HTML_FILE="wheredirunoffto-$RUN_TS.html" ;;
     --html=*) HTML_FILE="${1#--html=}" ;;
     --no-trace) NO_TRACE=1 ;;
-    --share) SHARE=1; [ -n "$HTML_FILE" ] || HTML_FILE="route-test.html" ;;
-    --json) JSON_FILE="route-test.json" ;;
+    --share) SHARE=1; [ -n "$HTML_FILE" ] || HTML_FILE="wheredirunoffto-$RUN_TS.html" ;;
+    --json) JSON_FILE="wheredirunoffto-$RUN_TS.json" ;;
     --json=*) JSON_FILE="${1#--json=}" ;;
     --tcp-port) shift; [ $# -gt 0 ] || { echo "--tcp-port 缺值" >&2; exit 1; }; TCP_PORT="$1" ;;
     --tcp-port=*) TCP_PORT="${1#--tcp-port=}" ;;
@@ -144,6 +150,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+touch "$DATA_DIR/marker"
 
 # 交互选城市 (可多选): 去程用所选城市三网探针, 回程锚点就近京/沪/穗
 if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && (exec 9<>/dev/tty) 2>/dev/null; then
@@ -1232,7 +1239,7 @@ try:
             boundary = uuid.uuid4().hex
             payload = open(os.environ["HTML_FILE"], "rb").read()
             body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
-                    f"filename=\"route-test.html\"\r\nContent-Type: text/html\r\n\r\n").encode() \
+                    f"filename=\"wheredirunoffto-日期时间.html\"\r\nContent-Type: text/html\r\n\r\n").encode() \
                    + payload + f"\r\n--{boundary}--\r\n".encode()
             req = urllib.request.Request("https://temp.sh/upload", data=body,
                                          headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
