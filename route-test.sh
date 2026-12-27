@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.21.1"
+VERSION="0.21.2"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -1098,6 +1098,8 @@ for g in groups:
             total = segs[-1][1] if segs else r.get("tcp_avg")
             tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
             nat_tag = " NAT入口" if r.get("nat") else ""
+            if g and r["city"].lower() != g.lower():
+                nat_tag += f' (注: {g}无{r["carrier"]}探针, 以最近的 {r["city"]} {r["carrier"]} 补齐)' 
             print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
                   f'{total:.0f}ms{tcp}{nat_tag}' if total is not None else
                   f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据{nat_tag}')
@@ -1173,6 +1175,8 @@ for gi, g in enumerate(groups):
             segs = segments(r["hops"])
             total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
             note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, segs[-1][1] if segs else None)
+            if g and r["city"].lower() != g.lower():
+                note += f' · (注: {g}无{r["carrier"]}探针, 以最近的 {r["city"]} {r["carrier"]} 补齐)' 
             if r.get("tcp_avg") is not None:
                 note += f' · TCP 中位数 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
             body.append(row_html(f'{r["city"]} {r["carrier"]}', f'AS{r["asn"]}',
