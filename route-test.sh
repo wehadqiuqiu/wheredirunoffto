@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.18.3"
+VERSION="0.19.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -157,10 +157,11 @@ if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && (exec 9<>/de
   esac
 fi
 if [ -n "$CITY" ]; then
-  REGIONS=""; RETURN_CITIES=""
+  REGIONS=""; RETURN_CITIES=""; CITY_GROUPS=""
   _add_city() {
     case ",$REGIONS," in *",$1,"*) ;; *) REGIONS="${REGIONS:+$REGIONS,}$1" ;; esac
     case ",$RETURN_CITIES," in *",$2,"*) ;; *) RETURN_CITIES="${RETURN_CITIES:+$RETURN_CITIES,}$2" ;; esac
+    case ",$CITY_GROUPS," in *",$1:$2,"*) ;; *) CITY_GROUPS="${CITY_GROUPS:+$CITY_GROUPS,}$1:$2" ;; esac
   }
   # 纯字母组合 acde 拆成单字母多选
   case "$CITY" in *[!a-e]*) ;; *) CITY="$(echo "$CITY" | sed 's/./&,/g')" ;; esac
@@ -349,7 +350,7 @@ echo "协议栈: $STACK_MODE -> IPv$(echo "$STACKS" | sed 's/ / + IPv/g')"
 
 if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
 STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" TARGET4="$TARGET4" TARGET6="$TARGET6" \
-LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" QUICK="$QUICK" NAT4="$NAT4" NAT6="$NAT6" python3 - <<'PY'
+LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" QUICK="$QUICK" NAT4="$NAT4" NAT6="$NAT6" CITY_GROUPS="${CITY_GROUPS:-}" python3 - <<'PY'
 import ipaddress, json, os, re, subprocess, time, urllib.request, urllib.error
 
 ## 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
@@ -443,7 +444,7 @@ def parse_custom(spec):
         if not city or not asn.strip().isdigit():
             print(f"探针格式不对: {part} (应为 城市:ASN, 如 Beijing:9808)")
             continue
-        loc = {"country": "CN", "city": city, "asn": int(asn), "limit": 1}
+        loc = {"country": "CN", "city": city, "asn": int(asn), "limit": 1, "group": city}
         if loc not in locs:
             locs.append(loc)
     return locs
@@ -470,12 +471,12 @@ def select_by_regions(regions, probes):
                 if p["carrier"] == want and want not in seen_carrier and p["asn"] not in seen_asn:
                     picked.append(p); seen_carrier.add(want); seen_asn.add(p["asn"])
                     break
-            if len(picked) >= (3 if len(regions) == 1 else 2):
+            if len(picked) >= 3:
                 break
         for p in picked:
-            locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
-        if len(regions) == 1:
-            # 单城三网不全时自动从其他城市补齐缺的运营商, 小字备注来源
+            locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
+        if True:
+            # 每城三网不全时自动从其他城市补齐缺的运营商, 小字备注来源
             for want in carriers:
                 if want in seen_carrier:
                     continue
@@ -486,23 +487,10 @@ def select_by_regions(regions, probes):
                             and p["carrier"] == want]
                     if cand:
                         p = cand[0]
-                        locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
+                        locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
                         print(f"  (注: {region}无{want}探针, 以 {p['city']} {want} 补齐)")
                         seen_carrier.add(want)
                         break
-    # 多选城市整体缺网也补齐
-    covered = {carrier_of(l["asn"]) for l in locs}
-    for want in ("电信", "联通", "移动"):
-        if want in covered:
-            continue
-        for fb in ("Guangzhou", "Beijing", "Shanghai", "Wuhan", "Chongqing"):
-            cand = [p for p in probes if p["city"] and p["city"].lower() == fb.lower()
-                    and p["carrier"] == want]
-            if cand:
-                p = cand[0]
-                locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
-                print(f"  (注: 所选城市无{want}探针, 以 {p['city']} {want} 补齐)")
-                break
     return locs
 
 try:
@@ -743,7 +731,7 @@ def measure_one(name, target, masked, loc, nat=False):
         row = {"stack": name, "city": probe.get("city", loc["city"]),
                "asn": probe.get("asn", loc["asn"]),
                "network": probe.get("network", ""),
-               "carrier": carrier_of(probe.get("asn", loc["asn"])) or "",
+               "carrier": carrier_of(probe.get("asn", loc["asn"])) or "", "group": loc.get("group", loc["city"]),
                "target": masked, "nat": nat, "status": res.get("status", "unknown"), "hops": hops,
                "tcp_avg": tcp_avg, "tcp_loss": tcp_loss}
     return row, "\n".join(out)
@@ -784,15 +772,21 @@ if jobs:
                       f"{alt['city']} AS{alt['asn']} 同运营商重试...")
                 row, text = measure_one(name, target, masked,
                                         {"country": "CN", "city": alt["city"],
-                                         "asn": alt["asn"], "limit": 1}, nat)
+                                         "asn": alt["asn"], "limit": 1,
+                                         "group": loc.get("group", loc["city"])}, nat)
                 print(text)
         if row:
             rows.append(row)
+_groups = []
+for _l in locs:
+    if _l.get("group", _l["city"]) not in _groups:
+        _groups.append(_l.get("group", _l["city"]))
 for name, target, masked, nat in targets:
-    got = {r.get("carrier") for r in rows if r.get("stack") == name}
-    for want in ("电信", "联通", "移动"):
-        if want not in got:
-            notes.append(f"{name} 去程缺{want}: 探针无结果且补齐重试仍失败")
+    for _g in _groups:
+        got = {r.get("carrier") for r in rows if r.get("stack") == name and r.get("group") == _g}
+        for want in ("电信", "联通", "移动"):
+            if want not in got:
+                notes.append(f"{_g} {name} 去程缺{want}: 探针无结果且补齐重试仍失败")
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w", encoding="utf-8") as f:
     json.dump(rows, f, ensure_ascii=False)
 with open(os.path.join(os.environ["DATA_DIR"], "go-notes.json"), "w", encoding="utf-8") as f:
@@ -855,7 +849,7 @@ done
 fi
 
 if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-DATA_DIR="$DATA_DIR" SHARE="$SHARE" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" VERSION="$VERSION" python3 - <<'PYEOF'
+DATA_DIR="$DATA_DIR" SHARE="$SHARE" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" VERSION="$VERSION" CITY_GROUPS="${CITY_GROUPS:-}" python3 - <<'PYEOF'
 import html, ipaddress, json, os, re, time, urllib.request
 
 DATA = os.environ["DATA_DIR"]
@@ -1034,6 +1028,19 @@ try:
     notes = json.load(open(os.path.join(DATA, "go-notes.json"), encoding="utf-8"))
 except Exception:
     notes = []
+ANCHOR_NAME = {"pek": "北京", "sha": "上海", "can": "广州"}
+group_anchor = {}
+for _p in os.environ.get("CITY_GROUPS", "").split(","):
+    if ":" in _p:
+        _g, _a = _p.rsplit(":", 1)
+        group_anchor[_g] = ANCHOR_NAME.get(_a, _a)
+groups = []
+for r in go_rows:
+    g = r.get("group", r["city"])
+    if g not in groups:
+        groups.append(g)
+if not groups:
+    groups = [None]
 result = {"schema": 1, "version": os.environ.get("VERSION", ""),
           "generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
           "notes": notes, "go": go_rows, "return": ret_rows}
@@ -1050,27 +1057,31 @@ _has_data = any((segments(r["hops"]) or r.get("tcp_avg") is not None) for r in g
             any((r.get("ping_avg") is not None or segments(r["hops"])) for r in ret_rows)
 for n in notes:
     print("注:", n)
-for stack in ("IPv4", "IPv6"):
-    for r in go_rows:
-        if r["stack"] != stack:
-            continue
-        segs = segments(r["hops"])
-        total = segs[-1][1] if segs else r.get("tcp_avg")
-        tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
-        nat_tag = " NAT入口" if r.get("nat") else ""
-        print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
-              f'{total:.0f}ms{tcp}{nat_tag}' if total is not None else
-              f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据{nat_tag}')
-    for r in ret_rows:
-        if r["stack"] != stack:
-            continue
-        segs = segments(r["hops"])
-        total = r["ping_avg"] if r["ping_avg"] is not None else (segs[-1][1] if segs else None)
-        loss = f' 丢包{r["ping_loss"]:.0f}%' if r.get("ping_loss") else ""
-        print(f'{stack} 回程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
-              f'{total:.0f}ms{loss}' if total is not None else
-              f'{stack} 回程 {r["city"]}{r["carrier"]:<3} 无数据')
-
+for g in groups:
+    if g:
+        print(f"\n--- {g} ---")
+    for stack in ("IPv4", "IPv6"):
+        for r in go_rows:
+            if r["stack"] != stack or (g and r.get("group", r["city"]) != g):
+                continue
+            segs = segments(r["hops"])
+            total = segs[-1][1] if segs else r.get("tcp_avg")
+            tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
+            nat_tag = " NAT入口" if r.get("nat") else ""
+            print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
+                  f'{total:.0f}ms{tcp}{nat_tag}' if total is not None else
+                  f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据{nat_tag}')
+        for r in ret_rows:
+            if r["stack"] != stack:
+                continue
+            if g and group_anchor.get(g) and r["city"] != group_anchor[g]:
+                continue
+            segs = segments(r["hops"])
+            total = r["ping_avg"] if r["ping_avg"] is not None else (segs[-1][1] if segs else None)
+            loss = f' 丢包{r["ping_loss"]:.0f}%' if r.get("ping_loss") else ""
+            print(f'{stack} 回程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
+                  f'{total:.0f}ms{loss}' if total is not None else
+                  f'{stack} 回程 {r["city"]}{r["carrier"]:<3} 无数据')
 compare = os.environ.get("COMPARE_FILE", "")
 if compare:
     try:
@@ -1119,36 +1130,46 @@ def row_html(source, sub, segs, target, total, note=""):
     return f'<div class="row">{"".join(parts)}{pill}</div>{note_html}'
 
 sections = []
-for stack in ("IPv4", "IPv6"):
-    grows = [r for r in go_rows if r["stack"] == stack]
-    rrows = [r for r in ret_rows if r["stack"] == stack]
-    if not grows and not rrows:
-        continue
-    body = [f"<h2>{stack} 去程</h2>"] if grows else []
-    for r in grows:
-        segs = segments(r["hops"])
-        total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
-        note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, segs[-1][1] if segs else None)
-        if r.get("tcp_avg") is not None:
-            note += f' · TCP 中位数 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
-        body.append(row_html(f'{r["city"]} {r["carrier"]}', f'AS{r["asn"]}',
-                             segs, ("NAT入口 " if r.get("nat") else "本机 ") + r["target"], total, note))
-    if rrows:
-        body.append(f"<h2>{stack} 回程</h2>")
-        for r in rrows:
+for gi, g in enumerate(groups):
+    page = []
+    for stack in ("IPv4", "IPv6"):
+        grows = [r for r in go_rows if r["stack"] == stack and (not g or r.get("group", r["city"]) == g)]
+        rrows = [r for r in ret_rows if r["stack"] == stack
+                 and (not g or not group_anchor.get(g) or r["city"] == group_anchor[g])]
+        if not grows and not rrows:
+            continue
+        body = [f"<h2>{stack} 去程</h2>"] if grows else []
+        for r in grows:
             segs = segments(r["hops"])
-            q = quality(segs, r["ping_avg"] or (segs[-1][1] if segs else None))
-            if r["ping_avg"] is not None:
-                total = f'{r["ping_avg"]:.0f}ms'
-                note = q + (f' · ping 丢包 {r["ping_loss"]:.0f}%' if r["ping_loss"] else "")
-            elif segs:
-                total = f'≈{segs[-1][1]:.0f}ms'
-                note = q + " · 锚点未回 ping (多为 ICMP 过滤), 总延迟取 mtr 末可见跳"
-            else:
-                total, note = "无数据", q
-            body.append(row_html("本机", "", segs,
-                                 f'{r["city"]}{r["carrier"]}锚点', total, note))
-    sections.append('<section>' + "".join(body) + "</section>")
+            total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
+            note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, segs[-1][1] if segs else None)
+            if r.get("tcp_avg") is not None:
+                note += f' · TCP 中位数 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
+            body.append(row_html(f'{r["city"]} {r["carrier"]}', f'AS{r["asn"]}',
+                                 segs, ("NAT入口 " if r.get("nat") else "本机 ") + r["target"], total, note))
+        if rrows:
+            body.append(f"<h2>{stack} 回程</h2>")
+            for r in rrows:
+                segs = segments(r["hops"])
+                q = quality(segs, r["ping_avg"] or (segs[-1][1] if segs else None))
+                if r["ping_avg"] is not None:
+                    total = f'{r["ping_avg"]:.0f}ms'
+                    note = q + (f' · ping 丢包 {r["ping_loss"]:.0f}%' if r["ping_loss"] else "")
+                elif segs:
+                    total = f'\u2248{segs[-1][1]:.0f}ms'
+                    note = q + " · 锚点未回 ping (多为 ICMP 过滤), 总延迟取 mtr 末可见跳"
+                else:
+                    total, note = "无数据", q
+                body.append(row_html("本机", "", segs,
+                                     f'{r["city"]}{r["carrier"]}锚点', total, note))
+        page.append("".join(body))
+    hidden = "" if gi == 0 else ' style="display:none"'
+    sections.append(f'<section class="page" id="page{gi}"{hidden}>' + "".join(page) + "</section>")
+tabs = ""
+if len(groups) > 1:
+    tabs = '<div class="tabs">' + "".join(
+        f'<button class="tab{" on" if i == 0 else ""}" onclick="show({i})">{html.escape(g or "")}</button>'
+        for i, g in enumerate(groups)) + "</div>"
 
 doc = f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -1166,13 +1187,17 @@ h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:15px;color:#9fb3d9;margin:22px
 .pill{{background:#1f6f43;border-radius:999px;padding:5px 12px;font-weight:700;margin-left:12px;flex:0 0 auto}}
 @media (max-width:640px){{body{{padding:14px 10px}}h1{{font-size:18px}}.node{{min-width:62px;padding:7px 9px}}.node .t{{font-size:13px}}.link{{flex-basis:34px}}}}
 footer{{color:#8b96ad;font-size:12px;margin-top:24px;line-height:1.7}}
+.tabs{{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}}
+.tab{{background:#1a2338;color:#9fb3d9;border:1px solid #2c3a5c;border-radius:999px;padding:7px 16px;font-size:14px;cursor:pointer}}
+.tab.on{{background:#1f6f43;color:#fff;border-color:#1f6f43}}
 </style></head><body>
 <h1>三网去回程线路图</h1>
 <div class="meta">{html.escape(result["generated_at"])} · route-test {html.escape(result["version"])} · 本机 IP 已打码{"".join("<br>注: " + html.escape(n) for n in notes)}</div>
-{"".join(sections) if sections else "<p>没有可绘制的数据。</p>"}
+{tabs}{"".join(sections) if sections else "<p>没有可绘制的数据。</p>"}
 <footer>去程由 Globalping 国内探针实测, 回程由本机实测 (非替身探针)。<br>
 段间 +xx ms 为 traceroute/mtr 逐跳往返延迟差的近似值, 不是单程延迟; 总延迟为往返值。<br>
 锚点 ping 丢包多为 ICMP 过滤/限速, 不等于 TCP 丢包。不同时段结果会有差异。</footer>
+<script>function show(i){{document.querySelectorAll(".page").forEach(function(p,j){{p.style.display=j===i?"":"none"}});document.querySelectorAll(".tab").forEach(function(t,j){{t.classList.toggle("on",j===i)}})}}</script>
 </body></html>"""
 try:
     with open(os.environ["HTML_FILE"], "w", encoding="utf-8") as f:
