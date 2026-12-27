@@ -65,7 +65,7 @@ chmod +x route-test.sh
 
 也可以用环境变量 `ROUTE_TEST_REGIONS` / `ROUTE_TEST_PROBES` / `ROUTE_TEST_RETURN_CITIES`，参数优先。
 
-依赖：`python3`、`ip`（iproute2）、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。NAT 机器自动取到的地址不是公网 IP 时去程会跳过并提示，用 `--target4` / `--target6` 指定公网 IP 即可。
+依赖：`python3`（核心）、`ip`、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。脚本是 POSIX sh，Alpine/BusyBox 的 ash 能直接跑，不需要 bash。NAT 鸡/小内存机器先跑 `--doctor` 体检：查依赖、ping 权限、出站 HTTPS 是否通、本机是公网还是 NAT 形态，并给出 apk/apt 安装命令（脚本本身不自动安装）。Alpine 没 curl 时可用 wget 拉脚本：`wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --doctor`（wget 报证书错误先 `apk add ca-certificates curl`）。NAT 机器自动取到的地址不是公网 IP 时去程会跳过并提示，用 `--target4` / `--target6` 指定公网 IP 即可。
 
 ## NAT 鸡
 
