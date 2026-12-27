@@ -44,7 +44,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.11.1"
+VERSION="0.12.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -130,6 +130,27 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$DO_GO" = 0 ] && [ "$DO_RETURN" = 0 ] && { echo "--go-only 与 --return-only 不能同时用" >&2; exit 1; }
+
+# 参数先行校验: 写错就立刻报错, 不要测半天才发现 (fail fast)
+[ -n "$REGIONS" ] || { echo "--regions 不能是空的 (如 --regions 北京,上海)" >&2; exit 1; }
+if [ -n "$PROBES" ]; then
+  _oldifs=$IFS; IFS=,
+  for _p in $PROBES; do
+    case "$_p" in
+      *:[0-9]*) ;;
+      *) echo "--probes 格式不对: $_p (应为 城市:ASN, 如 Beijing:9808)" >&2; IFS=$_oldifs; exit 1 ;;
+    esac
+  done
+  IFS=$_oldifs
+fi
+if [ -n "$COMPARE_FILE" ] && [ ! -r "$COMPARE_FILE" ]; then
+  echo "--compare 文件不存在或读不了: $COMPARE_FILE" >&2; exit 1
+fi
+for _f in "$HTML_FILE" "$JSON_FILE"; do
+  [ -n "$_f" ] || continue
+  _d=$(dirname "$_f")
+  [ -d "$_d" ] && [ -w "$_d" ] || { echo "输出路径写不了 (目录不存在或无权限): $_f" >&2; exit 1; }
+done
 
 if [ "$BOOTSTRAP" = 1 ] && { ! command -v python3 >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1 || ! command -v ping >/dev/null 2>&1; }; then
   echo "缺核心依赖 (python3/ip/ping), 按 --bootstrap 安装..."
