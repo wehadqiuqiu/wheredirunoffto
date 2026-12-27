@@ -20,6 +20,14 @@ Dual-stack route test for China's three major carriers: run it on your VPS to me
 
 ## Usage
 
+With route-map link (recommended, open on your phone):
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) --share | tee result.txt
+```
+
+Plain text only (uploads nothing):
+
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee result.txt
 ```
