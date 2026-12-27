@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.19.2"
+VERSION="0.20.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -428,8 +428,34 @@ def fetch_probes():
         if "datacenter-network" in (p.get("tags") or []):
             continue
         out.append({"city": loc.get("city"), "asn": loc.get("asn"),
-                    "network": loc.get("network"), "carrier": carrier})
+                    "network": loc.get("network"), "carrier": carrier,
+                    "lat": loc.get("latitude"), "lon": loc.get("longitude")})
     return out
+
+CITY_COORDS = {"Beijing": (39.9, 116.4), "Shanghai": (31.2, 121.5), "Guangzhou": (23.1, 113.3),
+               "Shenzhen": (22.5, 114.1), "Wuhan": (30.6, 114.3), "Chongqing": (29.6, 106.5),
+               "Chengdu": (30.7, 104.1), "Hangzhou": (30.3, 120.2), "Xi'an": (34.3, 108.9),
+               "Changsha": (28.2, 112.9), "Kunming": (25.0, 102.7), "Nanning": (22.8, 108.4),
+               "Guilin": (25.3, 110.3), "Dongguan": (23.0, 113.8), "Ningbo": (29.9, 121.6),
+               "Zhengzhou": (34.8, 113.6), "Jinan": (36.7, 117.0), "Nanjing": (32.1, 118.8),
+               "Tianjin": (39.1, 117.2), "Qingdao": (36.1, 120.4), "Xiamen": (24.5, 118.1),
+               "Fuzhou": (26.1, 119.3), "Hefei": (31.9, 117.3), "Suzhou": (31.3, 120.6)}
+
+def nearest_probe(probes, city, carrier, exclude=None):
+    """缺网补齐: 全国同运营商探针里离该城最近的 (不同城市没关系, 备注来源)"""
+    cand = [p for p in probes if p["carrier"] == carrier and p.get("lat") is not None
+            and not (exclude and p["city"] == exclude[0] and p["asn"] == exclude[1])]
+    if not cand:
+        cand = [p for p in probes if p["carrier"] == carrier
+                and not (exclude and p["city"] == exclude[0] and p["asn"] == exclude[1])]
+        return cand[0] if cand else None
+    base = CITY_COORDS.get(city)
+    if not base:
+        same = [p for p in cand if p["city"] and p["city"].lower() == city.lower()]
+        base = (same[0]["lat"], same[0]["lon"]) if same else None
+    if not base:
+        return cand[0]
+    return min(cand, key=lambda p: (p["lat"] - base[0]) ** 2 + (p["lon"] - base[1]) ** 2)
 
 def parse_custom(spec):
     locs = []
@@ -478,17 +504,11 @@ def select_by_regions(regions, probes):
             for want in carriers:
                 if want in seen_carrier:
                     continue
-                for fb in ("Guangzhou", "Beijing", "Shanghai", "Wuhan", "Chongqing"):
-                    if fb.lower() == city.lower():
-                        continue
-                    cand = [p for p in probes if p["city"] and p["city"].lower() == fb.lower()
-                            and p["carrier"] == want]
-                    if cand:
-                        p = cand[0]
-                        locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
-                        print(f"  (注: {region}无{want}探针, 以 {p['city']} {want} 补齐)")
-                        seen_carrier.add(want)
-                        break
+                p = nearest_probe(probes, city, want)
+                if p:
+                    locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
+                    print(f"  (注: {region}无{want}探针, 以最近的 {p['city']} {want} 补齐)")
+                    seen_carrier.add(want)
     return locs
 
 try:
@@ -759,13 +779,8 @@ if jobs:
                         and pp["carrier"] == carrier_of(loc["asn"])
                         and pp["asn"] != loc["asn"]), None)
             if alt is None:
-                for fb in ("Guangzhou", "Beijing", "Shanghai", "Wuhan", "Chongqing"):
-                    alt = next((pp for pp in probes
-                                if pp["city"] and pp["city"].lower() == fb.lower()
-                                and pp["carrier"] == carrier_of(loc["asn"])
-                                and not (pp["city"] == loc["city"] and pp["asn"] == loc["asn"])), None)
-                    if alt:
-                        break
+                alt = nearest_probe(probes, loc.get("group", loc["city"]),
+                                    carrier_of(loc["asn"]), exclude=(loc["city"], loc["asn"]))
             if alt:
                 print(f"\n探针 {loc['city']} AS{loc['asn']} {name} 无结果, 换 "
                       f"{alt['city']} AS{alt['asn']} 同运营商重试...")
