@@ -4,7 +4,7 @@
 #       默认 5 个常见地区: 北京 / 上海 / 广州 / 武汉 / 重庆
 #       每地区自动从当前在线探针里挑三网 (电信/联通/移动) 家宽探针, 最多 2 个
 # 回程: 本机 ping + mtr/traceroute 到三网锚点 (NextTrace 维护, 默认广州, 可选北京/上海)
-# 只读测试: 不安装软件, 不改配置/防火墙/sysctl/qdisc, 不重启服务
+# 默认只读测试: 不安装软件, 不改配置/防火墙/sysctl/qdisc, 不重启服务 (--bootstrap 显式开启才装依赖)
 # 输出中本机 IP 已打码; 注意去程需要把本机完整 IP 发给 Globalping API
 #
 # 用法:
@@ -43,7 +43,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.5.0"
+VERSION="0.6.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -70,6 +70,8 @@ DOCTOR=0
 BOOTSTRAP=0
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 while [ $# -gt 0 ]; do
   case "$1" in
     --ipv4-only) STACK_MODE="4" ;;
@@ -110,7 +112,14 @@ while [ $# -gt 0 ]; do
     --compare=*) COMPARE_FILE="${1#--compare=}" ;;
     --list-probes) LIST_PROBES=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) head -n 40 "$0" 2>/dev/null | grep '^#[^!]' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)
+      if [ -f "$0" ]; then
+        awk '/^set -u/{exit} /^#[^!]/{sub(/^# ?/,""); print}' "$0"
+      else
+        echo "route-test $VERSION (管道运行, 完整用法见 https://github.com/wehadqiuqiu/wheredirunoffto )"
+        echo "常用: --doctor 体检 / --bootstrap 装依赖 / --quick 快速 / --html 线路图 / --json 结果 / --nat4 --target4 入口IP --tcp-port 外部端口 (NAT 鸡)"
+      fi
+      exit 0 ;;
     -V|--version) echo "route-test $VERSION"; exit 0 ;;
     *) echo "未知参数: $1 (用 --help 看用法)" >&2; exit 1 ;;
   esac
@@ -118,8 +127,8 @@ while [ $# -gt 0 ]; do
 done
 
 
-if [ "$BOOTSTRAP" = 1 ] && ! command -v python3 >/dev/null 2>&1; then
-  echo "缺 python3, 按 --bootstrap 安装依赖..."
+if [ "$BOOTSTRAP" = 1 ] && { ! command -v python3 >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1 || ! command -v ping >/dev/null 2>&1; }; then
+  echo "缺核心依赖 (python3/ip/ping), 按 --bootstrap 安装..."
   if command -v apk >/dev/null 2>&1; then
     apk add --no-cache python3 iproute2 iputils curl ca-certificates || { echo "apk 安装失败 (磁盘空间/源的问题), 看上面报错" >&2; exit 1; }
   elif command -v apt-get >/dev/null 2>&1; then
@@ -147,14 +156,25 @@ python3 - <<'PY'
 import ipaddress, json, re, subprocess, sys, urllib.request
 print("python", sys.version.split()[0])
 for fam, dst in (("-4", "1.1.1.1"), ("-6", "2606:4700:4700::1111")):
+    ip = None
     try:
-        out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True, stderr=subprocess.STDOUT)
+        out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True, stderr=subprocess.DEVNULL)
         m = re.search(r"src (\S+)", out)
-        ip = m.group(1) if m else "?"
+        ip = m.group(1) if m else None
+    except Exception:
+        pass
+    if not ip:
+        try:
+            out = subprocess.check_output(["ip", fam, "addr", "show", "scope", "global"], text=True, stderr=subprocess.DEVNULL)
+            m = re.search(r"inet6? (\S+?)/", out)
+            ip = m.group(1) if m else None
+        except Exception:
+            pass
+    if ip:
         kind = "公网" if ipaddress.ip_address(ip).is_global else "私网/NAT"
         print(f"IPv{fam[1]} 本机源地址 {ip} ({kind})")
-    except Exception as e:
-        print(f"IPv{fam[1]} 取不到源地址 (无此栈或缺 ip 命令): {e}")
+    else:
+        print(f"IPv{fam[1]} 取不到源地址 (无此栈或缺 ip 命令)")
 try:
     r = subprocess.run(["ping", "-c", "1", "-W", "1", "127.0.0.1"], capture_output=True, text=True, timeout=5)
     tail = (r.stdout + r.stderr).strip().splitlines()
@@ -178,6 +198,29 @@ case "$TCP_PORT" in
   ''|*[!0-9]*) echo "--tcp-port 只接受 0-65535 的数字, 收到: $TCP_PORT" >&2; exit 1 ;;
 esac
 [ "$TCP_PORT" -le 65535 ] || { echo "--tcp-port 只接受 0-65535 的数字, 收到: $TCP_PORT" >&2; exit 1; }
+
+case "$SOURCE4" in
+  '') ;;
+  *[!0-9.]*|.*|*.|*..*) echo "--source4 格式不对: $SOURCE4" >&2; exit 1 ;;
+  *)
+    _old_ifs=$IFS; IFS=.; set -- $SOURCE4; IFS=$_old_ifs
+    [ $# -eq 4 ] || { echo "--source4 格式不对: $SOURCE4" >&2; exit 1; }
+    for _oct in "$@"; do
+      [ "$_oct" -le 255 ] 2>/dev/null || { echo "--source4 格式不对: $SOURCE4" >&2; exit 1; }
+    done
+    ;;
+esac
+case "$SOURCE6" in
+  '') ;;
+  *[!0-9a-fA-F:]*) echo "--source6 格式不对: $SOURCE6" >&2; exit 1 ;;
+esac
+if [ "$DO_RETURN" = 1 ]; then
+  _valid_city=0
+  for _c in $(echo "$RETURN_CITIES" | tr ',' ' '); do
+    case "$_c" in pek|sha|can|北京|上海|广州) _valid_city=1 ;; esac
+  done
+  [ "$_valid_city" = 1 ] || { echo "--return-cities 没有有效城市 (可选 pek/sha/can): $RETURN_CITIES" >&2; exit 1; }
+fi
 
 case "$STACK_MODE" in
   auto)
@@ -387,19 +430,34 @@ def measure_one(name, target, masked, loc, nat=False):
     if nat and tcp_port == 0:
         out.append("(NAT 且未给映射端口: ICMP traceroute 只能测到商家网关, 不是机器本身)")
     def create(body):
-        req = urllib.request.Request("https://api.globalping.io/v1/measurements",
-            data=json.dumps(body).encode(), headers=gp_headers({"Content-Type": "application/json"}))
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.load(r)["id"]
+        last = None
+        for attempt in range(4):
+            try:
+                req = urllib.request.Request("https://api.globalping.io/v1/measurements",
+                    data=json.dumps(body).encode(), headers=gp_headers({"Content-Type": "application/json"}))
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return json.load(r)["id"]
+            except urllib.error.HTTPError as e:
+                last = e
+                if e.code != 429 and e.code < 500:
+                    raise
+                time.sleep(3 * (attempt + 1))
+        raise last
     def poll(mid, tries=60):
         data = {"status": "unknown", "results": []}
         for _ in range(tries):
-            time.sleep(2)
-            req = urllib.request.Request(
-                f"https://api.globalping.io/v1/measurements/{mid}", headers=gp_headers())
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = json.load(r)
-            if data["status"] != "in-progress":
+            time.sleep(3)
+            try:
+                req = urllib.request.Request(
+                    f"https://api.globalping.io/v1/measurements/{mid}", headers=gp_headers())
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    data = json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code == 429 or e.code >= 500:
+                    time.sleep(5)
+                    continue
+                raise
+            if data.get("status") != "in-progress":
                 break
         return data
     if os.environ.get("QUICK") == "1":
@@ -676,8 +734,10 @@ def parse_return(path):
             hops.append({"ip": mm.group(1), "rtt": float(mm.group(3)),
                          "loss": float(mm.group(2))})
             continue
-        # traceroute:  3  host (1.2.3.4)  5.1 ms  5.2 ms
+        # traceroute:  3  host (1.2.3.4)  5.1 ms  /  BusyBox:  3  1.2.3.4  5.1 ms
         mm = re.match(r"\s*\d+\s+\S+\s+\(([0-9a-fA-F.:]+)\)\s+([\d.]+)\s*ms", line)
+        if not mm:
+            mm = re.match(r"\s*\d+\s+([0-9a-fA-F]*:[0-9a-fA-F.:]+|\d+\.\d+\.\d+\.\d+)\s+([\d.]+)\s*ms", line)
         if mm:
             hops.append({"ip": mm.group(1), "rtt": float(mm.group(2)), "loss": None})
     return hops, ping_avg, ping_loss
