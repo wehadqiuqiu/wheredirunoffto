@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.15.0
+- Globalping 创建/查询测量改 curl (urllib 偶发断连/截断致去程全灭); 跳点地址为空时不再崩掉整段去程
+
 ## v0.14.1
 - 探针列表改 curl/wget 拉取: urllib 拉 2.4MB 列表偶发截断 (IncompleteRead), 导致去程整段被跳过只剩回程
 
