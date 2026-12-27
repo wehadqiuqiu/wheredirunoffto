@@ -25,6 +25,8 @@
 #   ./route-test.sh --html             # 额外生成图形化线路图 route-test.html
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
+#   ./route-test.sh --tcp-port 8443    # 去程 TCP 延迟测的端口 (默认 443, 0 或 --no-tcp 关闭)
+#   ./route-test.sh --no-asn           # 不查跳点 ASN (默认批量查 ip-api 标骨干网名)
 #   ./route-test.sh --list-probes      # 列出当前国内三网可用探针
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
 # 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
@@ -44,6 +46,8 @@ LIST_PROBES=0
 DRY_RUN=0
 HTML_FILE=""
 JSON_FILE=""
+TCP_PORT=443
+LOOKUP_ASN=1
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
 while [ $# -gt 0 ]; do
@@ -68,6 +72,10 @@ while [ $# -gt 0 ]; do
     --html=*) HTML_FILE="${1#--html=}" ;;
     --json) JSON_FILE="route-test.json" ;;
     --json=*) JSON_FILE="${1#--json=}" ;;
+    --tcp-port) shift; [ $# -gt 0 ] || { echo "--tcp-port 缺值" >&2; exit 1; }; TCP_PORT="$1" ;;
+    --tcp-port=*) TCP_PORT="${1#--tcp-port=}" ;;
+    --no-tcp) TCP_PORT=0 ;;
+    --no-asn) LOOKUP_ASN=0 ;;
     --list-probes) LIST_PROBES=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help) grep '^#[^!]' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -103,7 +111,7 @@ echo "协议栈: $STACK_MODE -> IPv$(echo "$STACKS" | sed 's/ / + IPv/g')"
 
 if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
 STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" TARGET4="$TARGET4" TARGET6="$TARGET6" \
-LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" python3 - <<'PY'
+LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" python3 - <<'PY'
 import ipaddress, json, os, re, subprocess, time, urllib.request, urllib.error
 
 ## 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
@@ -281,10 +289,40 @@ for name, target, masked in targets:
                 rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
                 hops.append({"ip": h.get("resolvedAddress"),
                              "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
+            tcp_avg = tcp_loss = None
+            tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
+            if tcp_port > 0:
+                tbody = {"type": "ping", "target": target, "locations": [loc],
+                         "measurementOptions": {"protocol": "TCP",
+                                                "port": tcp_port, "packets": 3}}
+                treq = urllib.request.Request(
+                    "https://api.globalping.io/v1/measurements",
+                    data=json.dumps(tbody).encode(),
+                    headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(treq, timeout=30) as r:
+                        tmid = json.load(r)["id"]
+                    for _ in range(30):
+                        time.sleep(2)
+                        with urllib.request.urlopen(
+                                f"https://api.globalping.io/v1/measurements/{tmid}",
+                                timeout=30) as r:
+                            tdata = json.load(r)
+                        if tdata["status"] != "in-progress":
+                            break
+                    stats = tdata["results"][0]["result"].get("stats", {})
+                    tcp_avg, tcp_loss = stats.get("avg"), stats.get("loss")
+                    if tcp_avg is not None:
+                        print(f"TCP {tcp_port} 延迟: {tcp_avg:.0f}ms (丢包 {tcp_loss:.0f}%)")
+                    else:
+                        print(f"TCP {tcp_port} 无回复 (端口未开或被过滤, 可用 --tcp-port 换节点端口)")
+                except Exception as e:
+                    print("TCP 延迟测量失败:", e)
             rows.append({"stack": name, "city": probe["city"], "asn": probe["asn"],
                          "network": probe["network"],
                          "carrier": carrier_of(probe["asn"]) or "",
-                         "target": masked, "status": res["status"], "hops": hops})
+                         "target": masked, "status": res["status"], "hops": hops,
+                         "tcp_avg": tcp_avg, "tcp_loss": tcp_loss})
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w") as f:
     json.dump(rows, f, ensure_ascii=False)
 PY
@@ -327,8 +365,8 @@ done
 fi
 
 if [ -n "$HTML_FILE" ] || [ -n "$JSON_FILE" ]; then
-DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" python3 - <<'PYEOF'
-import html, ipaddress, json, os, re, time
+DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" python3 - <<'PYEOF'
+import html, ipaddress, json, os, re, time, urllib.request
 
 DATA = os.environ["DATA_DIR"]
 go_rows = []
@@ -351,6 +389,50 @@ PREFIXES = [
     ("203.118.", "PCCW"), ("103.27.", "PCCW"), ("45.64.", "IX"),
 ]
 
+ASN_NAMES = {4134: "CT-163", 4809: "CN2", 4837: "CU-4837", 9929: "CU-9929",
+             9808: "CMNET", 58453: "CMI", 6939: "HE", 2914: "NTT", 2497: "IIJ",
+             17676: "SoftBank", 3356: "Lumen", 174: "Cogent", 1299: "Arelion",
+             3257: "GTT", 3491: "PCCW", 6453: "Tata", 9002: "RETN",
+             4651: "PCCW", 4637: "Telstra", 7473: "Singtel", 4775: "Globe",
+             9299: "PLDT", 2516: "KDDI", 4713: "OCN", 4694: "IDC Frontier",
+             2518: "BIGLOBE", 10026: "Pacnet", 7474: "Optus", 1221: "Telstra",
+             38008: "BBIX", 38895: "JPIX", 401615: "目标机房"}
+
+def lookup_asns(rows_list):
+    ips = []
+    for r in rows_list:
+        for h in r.get("hops", []):
+            ip = h.get("ip")
+            if not ip:
+                continue
+            try:
+                addr = ipaddress.ip_address(ip)
+            except Exception:
+                continue
+            if addr.is_global and ip not in ips:
+                ips.append(ip)
+    out = {}
+    if not ips or os.environ.get("LOOKUP_ASN") == "0":
+        return out
+    try:
+        body = json.dumps([{"query": ip, "fields": "query,as,org"}
+                           for ip in ips[:100]]).encode()
+        req = urllib.request.Request("http://ip-api.com/batch", data=body,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            for item in json.load(resp):
+                m = re.match(r"AS(\d+)", item.get("as", ""))
+                if m:
+                    asn = int(m.group(1))
+                    name = ASN_NAMES.get(asn)
+                    if not name:
+                        org = re.sub(r"[^A-Za-z0-9 ]", "", item.get("org", "")).strip()
+                        name = " ".join(org.split()[:2]) or f"AS{asn}"
+                    out[item["query"]] = name
+    except Exception:
+        pass
+    return out
+
 def label(ip):
     if not ip:
         return None
@@ -360,6 +442,8 @@ def label(ip):
         return ip
     if addr.is_private or addr.is_loopback or addr.is_link_local:
         return None
+    if ip in ASN_MAP:
+        return ASN_MAP[ip]
     low = ip.lower()
     for pref, name in PREFIXES:
         if low.startswith(pref):
@@ -415,6 +499,7 @@ if os.path.exists(idx):
                          "asn": int(asn), "hops": hops,
                          "ping_avg": avg, "ping_loss": loss})
 
+ASN_MAP = lookup_asns(go_rows + ret_rows)
 result = {"generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
           "go": go_rows, "return": ret_rows}
 if os.environ.get("JSON_FILE"):
@@ -453,8 +538,11 @@ for stack in ("IPv4", "IPv6"):
     for r in grows:
         segs = segments(r["hops"])
         total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
+        note = ""
+        if r.get("tcp_avg") is not None:
+            note = f'TCP 延迟 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
         body.append(row_html(f'{r["city"]} {r["carrier"]}', f'AS{r["asn"]}',
-                             segs, "本机 " + r["target"], total))
+                             segs, "本机 " + r["target"], total, note))
     if rrows:
         body.append(f"<h2>{stack} 回程</h2>")
         for r in rrows:
