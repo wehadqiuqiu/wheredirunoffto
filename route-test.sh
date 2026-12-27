@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.15.0"
+VERSION="0.15.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -812,15 +812,7 @@ def lookup_asns(rows_list):
                     if not name:
                         org = re.sub(r"[^A-Za-z0-9 ]", "", item.get("org", "")).strip()
                         name = " ".join(org.split()[:2]) or f"AS{asn}"
-                    city = {"Tokyo": "东京", "Osaka": "大阪", "Los Angeles": "洛杉矶",
-                            "San Jose": "圣何塞", "Seattle": "西雅图",
-                            "Singapore": "新加坡", "Hong Kong": "香港",
-                            "Seoul": "首尔", "Taipei": "台北",
-                            "Frankfurt": "法兰克福", "London": "伦敦",
-                            "Amsterdam": "阿姆斯特丹", "Paris": "巴黎",
-                            "Sydney": "悉尼"}.get(item.get("city", ""))
-                    if city and item.get("countryCode") != "CN":
-                        name = f"{city}·{name}"
+                    # 不拼城市: ip-api 地理库对广播/任播段常标错城市 (东京跳标洛杉矶), 只留组织名
                     out[item["query"]] = name
     except Exception:
         pass
