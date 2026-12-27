@@ -28,6 +28,7 @@
 #   ./route-test.sh --nat6             # 同上, IPv6; --nat 两栈都强制
 #   ./route-test.sh --html             # 额外生成图形化线路图 route-test.html
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
+#   ./route-test.sh --share            # 线路图上传 temp.sh 生成链接 (手机点开看, 约3天过期; 默认不上传)
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
 #   ./route-test.sh --tcp-port 8443    # 去程 TCP 延迟测的端口 (默认 443, 0 或 --no-tcp 关闭)
 #   ./route-test.sh --quick            # 快速模式: 只测 TCP 延迟 + 回程 ping, 不做逐跳
@@ -44,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.12.1"
+VERSION="0.13.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -58,6 +59,7 @@ TARGET6=""
 LIST_PROBES=0
 DRY_RUN=0
 HTML_FILE=""
+SHARE=0
 JSON_FILE=""
 TCP_PORT=443
 LOOKUP_ASN=1
@@ -95,6 +97,7 @@ while [ $# -gt 0 ]; do
     --target6=*) TARGET6="${1#--target6=}" ;;
     --html) HTML_FILE="route-test.html" ;;
     --html=*) HTML_FILE="${1#--html=}" ;;
+    --share) SHARE=1; [ -n "$HTML_FILE" ] || HTML_FILE="route-test.html" ;;
     --json) JSON_FILE="route-test.json" ;;
     --json=*) JSON_FILE="${1#--json=}" ;;
     --tcp-port) shift; [ $# -gt 0 ] || { echo "--tcp-port 缺值" >&2; exit 1; }; TCP_PORT="$1" ;;
@@ -662,7 +665,7 @@ done
 fi
 
 if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" VERSION="$VERSION" python3 - <<'PYEOF'
+DATA_DIR="$DATA_DIR" SHARE="$SHARE" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" VERSION="$VERSION" python3 - <<'PYEOF'
 import html, ipaddress, json, os, re, time, urllib.request
 
 DATA = os.environ["DATA_DIR"]
@@ -988,7 +991,25 @@ try:
     with open(os.environ["HTML_FILE"], "w", encoding="utf-8") as f:
         f.write(doc)
     print("图形化线路图已保存:", os.environ["HTML_FILE"])
-    print("查看: 把该文件下载到手机/电脑用浏览器打开 (如 Termini 右上角文件夹图标下载); 它在服务器上, 终端里看不了。")
+    if os.environ.get("SHARE") == "1":
+        try:
+            import uuid
+            boundary = uuid.uuid4().hex
+            payload = open(os.environ["HTML_FILE"], "rb").read()
+            body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+                    f"filename=\"route-test.html\"\r\nContent-Type: text/html\r\n\r\n").encode() \
+                   + payload + f"\r\n--{boundary}--\r\n".encode()
+            req = urllib.request.Request("https://temp.sh/upload", data=body,
+                                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                                                  "User-Agent": "route-test"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                link = resp.read().decode().strip()
+            print("线路图链接 (约3天过期, 有链接的人都能看, 图里 IP 已打码):")
+            print(link)
+        except Exception as e:
+            print("上传 temp.sh 失败:", e, "(文件仍在本地, 可下载后用浏览器打开)")
+    else:
+        print("查看: 把该文件下载到手机/电脑用浏览器打开 (如 Termini 右上角文件夹图标下载); 或加 --share 生成链接。")
 except Exception as e:
     print("图形化线路图保存失败:", e)
 if not _has_data:
