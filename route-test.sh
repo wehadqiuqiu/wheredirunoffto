@@ -43,7 +43,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.6.0"
+VERSION="0.7.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -314,7 +314,7 @@ def parse_custom(spec):
 
 def select_by_regions(regions, probes):
     locs = []
-    for region in regions:
+    for idx, region in enumerate(regions):
         city = ALIASES.get(region, region)
         pref = [4134, 4837, 9808, 9929, 4809, 4808, 17621]
         here = sorted((p for p in probes if p["city"] and p["city"].lower() == city.lower()),
@@ -322,9 +322,11 @@ def select_by_regions(regions, probes):
         if not here:
             print(f"地区 {region}: 当前没有三网家宽探针, 跳过")
             continue
-        # 每地区最多 2 个, 优先不同运营商, 顺序 电信>联通>移动
+        # 每地区最多 2 个, 优先不同运营商; 优先顺序按地区轮换, 五地区 collectively 覆盖三网
+        carriers = ("电信", "联通", "移动")
+        order = carriers[idx % 3:] + carriers[:idx % 3]
         picked, seen_carrier, seen_asn = [], set(), set()
-        for want in ("电信", "联通", "移动"):
+        for want in order:
             for p in here:
                 if p["carrier"] == want and want not in seen_carrier and p["asn"] not in seen_asn:
                     picked.append(p); seen_carrier.add(want); seen_asn.add(p["asn"])
@@ -539,7 +541,8 @@ if jobs:
         results = list(ex.map(lambda j: measure_one(*j), jobs))
     for (name, target, masked, loc, nat), (row, text) in zip(jobs, results):
         print(text)
-        if row is None:
+        if row is None or (os.environ.get("QUICK") != "1" and row.get("status") != "finished"
+                           and not row.get("hops") and row.get("tcp_avg") is None):
             alt = next((pp for pp in probes
                         if pp["city"] == loc["city"]
                         and pp["carrier"] == carrier_of(loc["asn"])
@@ -596,12 +599,13 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     if grep -qi 'operation not permitted\|permission denied' "$rfile" 2>/dev/null; then
       echo "(容器/系统没给 ping 权限: 回程 ping 测不了, 这是机器权限问题不是线路问题)" | tee -a "$rfile"
     fi
+    tmo=""; command -v timeout >/dev/null 2>&1 && tmo="timeout 90"
     if [ "$QUICK" = 1 ]; then
       echo "(quick 模式跳过逐跳)"
     elif command -v mtr >/dev/null 2>&1; then
-      mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
+      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     elif command -v traceroute >/dev/null 2>&1; then
-      traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
+      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     else
       echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
     fi
@@ -610,7 +614,7 @@ done
 fi
 
 if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" python3 - <<'PYEOF'
+DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" VERSION="$VERSION" python3 - <<'PYEOF'
 import html, ipaddress, json, os, re, time, urllib.request
 
 DATA = os.environ["DATA_DIR"]
@@ -641,7 +645,7 @@ ASN_NAMES = {4134: "CT-163", 4809: "CN2", 4837: "CU-4837", 9929: "CU-9929",
              4651: "PCCW", 4637: "Telstra", 7473: "Singtel", 4775: "Globe",
              9299: "PLDT", 2516: "KDDI", 4713: "OCN", 4694: "IDC Frontier",
              2518: "BIGLOBE", 10026: "Pacnet", 7474: "Optus", 1221: "Telstra",
-             38008: "BBIX", 38895: "JPIX", 401615: "目标机房"}
+             38008: "BBIX", 38895: "JPIX"}
 
 def lookup_asns(rows_list):
     ips = []
@@ -779,7 +783,8 @@ try:
     notes = json.load(open(os.path.join(DATA, "go-notes.json"), encoding="utf-8"))
 except Exception:
     notes = []
-result = {"generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
+result = {"schema": 1, "version": os.environ.get("VERSION", ""),
+          "generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
           "notes": notes, "go": go_rows, "return": ret_rows}
 if os.environ.get("JSON_FILE"):
     try:
@@ -907,7 +912,7 @@ h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:15px;color:#9fb3d9;margin:22px
 footer{{color:#8b96ad;font-size:12px;margin-top:24px;line-height:1.7}}
 </style></head><body>
 <h1>三网去回程线路图</h1>
-<div class="meta">{html.escape(result["generated_at"])} · 本机 IP 已打码</div>
+<div class="meta">{html.escape(result["generated_at"])} · 本机 IP 已打码{"".join("<br>注: " + html.escape(n) for n in notes)}</div>
 {"".join(sections) if sections else "<p>没有可绘制的数据。</p>"}
 <footer>去程由 Globalping 国内探针实测, 回程由本机实测 (非替身探针)。<br>
 段间 +xx ms 为 traceroute/mtr 逐跳往返延迟差的近似值, 不是单程延迟; 总延迟为往返值。<br>
