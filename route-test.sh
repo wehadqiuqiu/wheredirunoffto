@@ -33,9 +33,12 @@
 #   ./route-test.sh --no-asn           # 不查跳点 ASN (默认批量查 ip-api 标骨干网名)
 #   ./route-test.sh --list-probes      # 列出当前国内三网可用探针
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
+#   ./route-test.sh --version          # 打印版本
 # 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
+export PYTHONUTF8=1
+VERSION="0.2.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -93,11 +96,17 @@ while [ $# -gt 0 ]; do
     --compare=*) COMPARE_FILE="${1#--compare=}" ;;
     --list-probes) LIST_PROBES=1 ;;
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) grep '^#[^!]' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) head -n 40 "$0" 2>/dev/null | grep '^#[^!]' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -V|--version) echo "route-test $VERSION"; exit 0 ;;
     *) echo "未知参数: $1 (用 --help 看用法)" >&2; exit 1 ;;
   esac
   shift
 done
+
+case "$TCP_PORT" in
+  ''|*[!0-9]*) echo "--tcp-port 只接受 0-65535 的数字, 收到: $TCP_PORT" >&2; exit 1 ;;
+esac
+[ "$TCP_PORT" -le 65535 ] || { echo "--tcp-port 只接受 0-65535 的数字, 收到: $TCP_PORT" >&2; exit 1; }
 
 case "$STACK_MODE" in
   auto)
@@ -319,7 +328,8 @@ def measure_one(name, target, masked, loc):
         hops = []
         for h in res.get("hops", []):
             rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
-            hops.append({"ip": h.get("resolvedAddress"),
+            hip = h.get("resolvedAddress")
+            hops.append({"ip": masked if hip == target else hip,
                          "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
         tcp_avg = tcp_loss = None
         tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
@@ -373,7 +383,7 @@ if jobs:
                 print(text)
         if row:
             rows.append(row)
-with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w") as f:
+with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w", encoding="utf-8") as f:
     json.dump(rows, f, ensure_ascii=False)
 PY
 fi
@@ -400,13 +410,14 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$cityname" "$2" "$3" "$rfile" >> "$DATA_DIR/return-index.tsv"
     srcaddr=""; [ "$1" = 4 ] && srcaddr="$SOURCE4"; [ "$1" = 6 ] && srcaddr="$SOURCE6"
     pingopt=""; [ -n "$srcaddr" ] && pingopt="-I $srcaddr"
+    pingfam=""; [ "$1" = 6 ] && pingfam="-6"
     if [ "$1" = 6 ] && command -v ping6 >/dev/null 2>&1; then
       ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
       [ "$QUICK" = 1 ] || { echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"; ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" || true; }
     elif command -v ping >/dev/null 2>&1; then
-      ping -$1 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
+      ping $pingfam $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
       pktsz=1472; [ "$1" = 6 ] && pktsz=1452
-      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping -$1 $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true; }
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping $pingfam $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true; }
     else
       echo "没有 ping, 跳过 ping"
     fi
@@ -430,7 +441,7 @@ import html, ipaddress, json, os, re, time, urllib.request
 DATA = os.environ["DATA_DIR"]
 go_rows = []
 try:
-    go_rows = json.load(open(os.path.join(DATA, "go.json")))
+    go_rows = json.load(open(os.path.join(DATA, "go.json"), encoding="utf-8"))
 except Exception:
     pass
 
@@ -477,7 +488,7 @@ def lookup_asns(rows_list):
         body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
                            for ip in ips[:100]]).encode()
         req = urllib.request.Request("http://ip-api.com/batch", data=body,
-                                     headers=gp_headers({"Content-Type": "application/json"}))
+                                     headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=20) as resp:
             for item in json.load(resp):
                 m = re.match(r"AS(\d+)", item.get("as", ""))
@@ -533,7 +544,7 @@ def segments(hops):
     return segs
 
 def parse_return(path):
-    text = open(path, errors="ignore").read()
+    text = open(path, encoding="utf-8", errors="ignore").read()
     hops, ping_avg, ping_loss = [], None, None
     m = re.search(r"(\d+(?:\.\d+)?)% packet loss", text)
     if m:
@@ -557,7 +568,7 @@ def parse_return(path):
 ret_rows = []
 idx = os.path.join(DATA, "return-index.tsv")
 if os.path.exists(idx):
-    for line in open(idx):
+    for line in open(idx, encoding="utf-8"):
         parts = line.rstrip("\n").split("\t")
         if len(parts) != 5:
             continue
@@ -590,9 +601,12 @@ def quality(segs, total_ms):
 result = {"generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
           "go": go_rows, "return": ret_rows}
 if os.environ.get("JSON_FILE"):
-    with open(os.environ["JSON_FILE"], "w") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
-    print("JSON 已保存:", os.environ["JSON_FILE"])
+    try:
+        with open(os.environ["JSON_FILE"], "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        print("JSON 已保存:", os.environ["JSON_FILE"])
+    except Exception as e:
+        print("JSON 保存失败:", e)
 
 print("\n=== 结论摘要 (线路定性仅供参考, 需结合逐跳人工判断) ===")
 for stack in ("IPv4", "IPv6"):
@@ -618,7 +632,7 @@ for stack in ("IPv4", "IPv6"):
 compare = os.environ.get("COMPARE_FILE", "")
 if compare:
     try:
-        old = json.load(open(compare))
+        old = json.load(open(compare, encoding="utf-8"))
         print(f"\n=== 与 {compare} 对比 (旧 -> 新) ===")
         def totals(rows_list, is_go):
             out = {}
@@ -715,9 +729,12 @@ footer{{color:#8b96ad;font-size:12px;margin-top:24px;line-height:1.7}}
 段间 +xx ms 为 traceroute/mtr 逐跳往返延迟差的近似值, 不是单程延迟; 总延迟为往返值。<br>
 锚点 ping 丢包多为 ICMP 过滤/限速, 不等于 TCP 丢包。不同时段结果会有差异。</footer>
 </body></html>"""
-with open(os.environ["HTML_FILE"], "w") as f:
-    f.write(doc)
-print("图形化线路图已保存:", os.environ["HTML_FILE"])
+try:
+    with open(os.environ["HTML_FILE"], "w", encoding="utf-8") as f:
+        f.write(doc)
+    print("图形化线路图已保存:", os.environ["HTML_FILE"])
+except Exception as e:
+    print("图形化线路图保存失败:", e)
 PYEOF
 fi
 
