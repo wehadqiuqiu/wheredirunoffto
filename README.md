@@ -12,7 +12,7 @@
 
 - **去程**：调用 [Globalping](https://globalping.io) 国内探针对本机 IP 做 traceroute。默认 5 个常见地区（北京 / 上海 / 广州 / 武汉 / 重庆），每地区自动从当前在线探针里挑三网家宽探针（排除机房探针），最多 2 个、优先不同运营商。探针会上下线，脚本每次运行实时选，不写死某个探针。
 - **回程**：本机 `ping` + `mtr`/`traceroute` 到三网锚点（NextTrace 维护，分别落在电信 163、联通 4837、移动 CMNET）。默认广州，可选北京 / 上海 / 广州任意组合。
-- 只读测试：不安装软件、不改配置 / 防火墙 / sysctl / qdisc、不重启服务。
+- 默认只读测试：不安装软件、不改配置 / 防火墙 / sysctl / qdisc、不重启服务（只有显式加 `--bootstrap` 才装依赖）。
 - 加 `--html` 会额外生成自包含的图形化线路图（节点 + 连线 + 段间延迟 + 总延迟），浏览器打开即可看、截图分享，不依赖任何外部资源。
 - 输出里本机 IP 已打码，也不打印主机名。注意：去程原理上需要把本机完整 IP 发给 Globalping API 才能让探针测它；跳点 ASN 查询会把跳点 IP 发给 ip-api.com（本机 IP 已打码不发，`--no-asn` 可关）。
 
@@ -46,8 +46,8 @@ chmod +x route-test.sh
 ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
                                 # 自定义去程探针 (城市:ASN, 优先级最高)
 ./route-test.sh --return-cities pek,sha,can
-./route-test.sh --return-all       # 回程三城全测 (北京+上海+广州, 默认只测广州)
                                 # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
+./route-test.sh --return-all    # 回程三城全测 (北京+上海+广州)
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # NAT / 多 IP 时手动指定去程目标
 ./route-test.sh --html          # 额外生成图形化线路图 route-test.html
@@ -59,6 +59,7 @@ chmod +x route-test.sh
 ./route-test.sh --no-asn            # 不查跳点 ASN (默认查 ip-api 标骨干网名/城市)
 ./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
                                     # 回程绑定源地址 (双网卡/多 IP 时测节点实际出口)
+./route-test.sh --help              # 完整用法
 ./route-test.sh --version           # 打印版本
 ./route-test.sh --doctor            # 环境体检 (依赖/权限/出站/NAT 形态)
 ./route-test.sh --bootstrap         # 缺核心依赖时用 apk/apt 安装 (显式开启才装)
@@ -74,7 +75,7 @@ chmod +x route-test.sh
 ## NAT 鸡
 
 - 典型形态是 IPv4 NAT + IPv6 公网：IPv6 正常测，IPv4 默认只测回程、去程跳过（摘要里会注明原因），这是对的，不要把商家网关的线路当机器本身的。
-- 想测 IPv4 去程：`--target4` 填商家给的**公网入口 IP**，`--tcp-port` 填**映射后的外部端口**（不是机器内部端口，也不是默认 443）。脚本会自动识别 NAT 并改用 TCP traceroute 打映射端口穿 NAT，结果标「NAT入口」。
+- 想测 IPv4 去程：`--target4` 填商家给的**公网入口 IP**，`--tcp-port` 填**映射后的外部端口**（不是机器内部端口，也不是默认 443）。脚本会自动识别 NAT 并改用 TCP traceroute 打映射端口穿 NAT，结果标「NAT入口」。例：`./route-test.sh --target4 商家公网入口IP --tcp-port 映射外部端口 --html`。
 - 本机地址看着像公网但端口是共享的（商家 1:1 映射类），用 `--nat4` / `--nat6` / `--nat` 强制按 NAT 处理。
 - 没映射端口就别测去程：ICMP 只能测到商家网关。回程不受 NAT 影响，照常测；容器没给 ping 权限时脚本会明确提示，那是权限问题不是线路问题。
 
@@ -93,3 +94,8 @@ chmod +x route-test.sh
 - ICMP 丢包不等于 TCP 丢包，锚点和中间路由器常对 ICMP 限速；要判真实丢包看业务 TCP 表现。
 - 不同时段线路表现差别很大，空闲时段好看不代表晚高峰，建议晚高峰再跑一次对比。
 - 探针是别人家宽带，单次结果有偶然性；同一地区没探针时脚本会跳过并说明，可用 `--list-probes` 看当前有哪些。
+
+## 开发
+
+- 离线冒烟测试：`sh tests/smoke.sh`（stub ip/ping/mtr，不发真实测量）。
+- 版本变化见 [CHANGELOG.md](CHANGELOG.md)，许可证 MIT。
