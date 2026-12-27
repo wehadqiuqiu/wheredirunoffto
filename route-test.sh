@@ -22,6 +22,9 @@
 #                                      # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
 #   ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
 #                                      # NAT/多IP 时手动指定去程目标 (默认自动取本机公网IP)
+#                                      # NAT 鸡填商家给的公网入口 IP, --tcp-port 填映射后的外部端口
+#   ./route-test.sh --nat4             # 强制按 NAT 处理 IPv4 去程 (本机地址看着像公网但端口是共享时)
+#   ./route-test.sh --nat6             # 同上, IPv6; --nat 两栈都强制
 #   ./route-test.sh --html             # 额外生成图形化线路图 route-test.html
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
@@ -38,7 +41,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.2.0"
+VERSION="0.3.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -59,6 +62,8 @@ SOURCE4=""
 SOURCE6=""
 QUICK=0
 COMPARE_FILE=""
+NAT4=0
+NAT6=0
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
 while [ $# -gt 0 ]; do
@@ -91,6 +96,9 @@ while [ $# -gt 0 ]; do
     --source4=*) SOURCE4="${1#--source4=}" ;;
     --source6) shift; [ $# -gt 0 ] || { echo "--source6 缺值" >&2; exit 1; }; SOURCE6="$1" ;;
     --source6=*) SOURCE6="${1#--source6=}" ;;
+    --nat) NAT4=1; NAT6=1 ;;
+    --nat4) NAT4=1 ;;
+    --nat6) NAT6=1 ;;
     --quick) QUICK=1 ;;
     --compare) shift; [ $# -gt 0 ] || { echo "--compare 缺值" >&2; exit 1; }; COMPARE_FILE="$1" ;;
     --compare=*) COMPARE_FILE="${1#--compare=}" ;;
@@ -135,7 +143,7 @@ echo "协议栈: $STACK_MODE -> IPv$(echo "$STACKS" | sed 's/ / + IPv/g')"
 
 if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
 STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" TARGET4="$TARGET4" TARGET6="$TARGET6" \
-LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" QUICK="$QUICK" python3 - <<'PY'
+LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" QUICK="$QUICK" NAT4="$NAT4" NAT6="$NAT6" python3 - <<'PY'
 import ipaddress, json, os, re, subprocess, time, urllib.request, urllib.error
 
 ## 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
@@ -262,27 +270,47 @@ def mask(ip):
     return ":".join(addr.exploded.split(":")[:3]) + ":****"
 
 targets = []
+notes = []
 for s in os.environ.get("STACKS", "4 6").split():
     manual = os.environ.get("TARGET" + s, "").strip()
+    force_nat = os.environ.get("NAT" + s) == "1"
     try:
+        try:
+            local_ip = src("-" + s, "1.1.1.1" if s == "4" else "2606:4700:4700::1111")
+        except Exception:
+            local_ip = None
         if manual:
             ip = str(ipaddress.ip_address(manual))
             if ipaddress.ip_address(ip).version != int(s):
                 raise ValueError(f"--target{s} 不是 IPv{s} 地址")
-        elif s == "4":
-            ip = src("-4", "1.1.1.1")
+        elif local_ip:
+            ip = local_ip
         else:
-            ip = src("-6", "2606:4700:4700::1111")
+            raise ValueError("取不到本机地址 (缺 ip 命令或无默认路由)")
         if not ipaddress.ip_address(ip).is_global:
-            print(f"\n=== IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT?), 去程跳过; "
-                  f"有公网 IP 可用 --target{s} 指定 ===")
+            msg = (f"IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT 鸡常见), 去程跳过; "
+                   f"想测去程用 --target{s} 填商家给的公网入口 IP, "
+                   f"--tcp-port 填映射后的外部端口; 回程不受影响")
+            print("\n=== " + msg + " ===")
+            notes.append(msg)
             continue
-        targets.append((f"IPv{s}", ip, mask(ip)))
+        nat = force_nat or bool(manual and local_ip
+                                and not ipaddress.ip_address(local_ip).is_global)
+        if nat:
+            print(f"\n=== IPv{s} 按 NAT 处理: 去程目标是商家公网入口 {mask(ip)}, "
+                  f"TCP 端口须为映射后的外部端口 ===")
+            notes.append(f"IPv{s} 为 NAT 入口测量, 目标是商家公网入口而非机器本身")
+        targets.append((f"IPv{s}", ip, mask(ip), nat))
     except Exception as e:
         print(f"\n=== IPv{s} 本机地址获取失败, 跳过: {e} ===")
+        notes.append(f"IPv{s} 去程跳过: {e}")
 
-def measure_one(name, target, masked, loc):
-    out = [f"\n=== 去程 {name} {loc['city']} AS{loc['asn']} -> 本机 {masked} ==="]
+def measure_one(name, target, masked, loc, nat=False):
+    tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
+    dest = f"NAT入口 {masked}" if nat else f"本机 {masked}"
+    out = [f"\n=== 去程 {name} {loc['city']} AS{loc['asn']} -> {dest} ==="]
+    if nat and tcp_port == 0:
+        out.append("(NAT 且未给映射端口: ICMP traceroute 只能测到商家网关, 不是机器本身)")
     def create(body):
         req = urllib.request.Request("https://api.globalping.io/v1/measurements",
             data=json.dumps(body).encode(), headers=gp_headers({"Content-Type": "application/json"}))
@@ -306,7 +334,10 @@ def measure_one(name, target, masked, loc):
         mid = None
     else:
         try:
-            mid = create({"type": "traceroute", "target": target, "locations": [loc]})
+            body = {"type": "traceroute", "target": target, "locations": [loc]}
+            if nat and tcp_port > 0:
+                body["measurementOptions"] = {"protocol": "TCP", "port": tcp_port}
+            mid = create(body)
         except urllib.error.HTTPError as e:
             out.append(f"Globalping 创建失败 (探针可能已下线或不支持该协议栈) {e.code}")
             return None, "\n".join(out)
@@ -332,7 +363,6 @@ def measure_one(name, target, masked, loc):
             hops.append({"ip": masked if hip == target else hip,
                          "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
         tcp_avg = tcp_loss = None
-        tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
         if tcp_port > 0:
             try:
                 tmid = create({"type": "ping", "target": target, "locations": [loc],
@@ -350,24 +380,24 @@ def measure_one(name, target, masked, loc):
                     out.append(f"TCP {tcp_port} 延迟中位数: {tcp_avg:.0f}ms "
                                f"(抖动 {jitter:.0f}ms, 丢包 {tcp_loss:.0f}%)")
                 else:
-                    out.append(f"TCP {tcp_port} 无回复 (端口未开或被过滤, 可用 --tcp-port 换节点端口)")
+                    out.append(f"TCP {tcp_port} 无回复 (端口未开/被过滤/NAT 未映射, --tcp-port 填映射后的外部端口)")
             except Exception as e:
                 out.append(f"TCP 延迟测量失败: {e}")
         row = {"stack": name, "city": probe["city"], "asn": probe["asn"],
                "network": probe["network"],
                "carrier": carrier_of(probe["asn"]) or "",
-               "target": masked, "status": res["status"], "hops": hops,
+               "target": masked, "nat": nat, "status": res["status"], "hops": hops,
                "tcp_avg": tcp_avg, "tcp_loss": tcp_loss}
     return row, "\n".join(out)
 
 from concurrent.futures import ThreadPoolExecutor
-jobs = [(name, target, masked, loc) for name, target, masked in targets for loc in locs]
+jobs = [(name, target, masked, loc, nat) for name, target, masked, nat in targets for loc in locs]
 rows = []
 if jobs:
     print(f"\n去程共 {len(jobs)} 条, 并行测量中 (探针多时约 1-2 分钟)...")
     with ThreadPoolExecutor(max_workers=8) as ex:
         results = list(ex.map(lambda j: measure_one(*j), jobs))
-    for (name, target, masked, loc), (row, text) in zip(jobs, results):
+    for (name, target, masked, loc, nat), (row, text) in zip(jobs, results):
         print(text)
         if row is None:
             alt = next((pp for pp in probes
@@ -379,12 +409,14 @@ if jobs:
                       f"AS{alt['asn']} 重试...")
                 row, text = measure_one(name, target, masked,
                                         {"country": "CN", "city": alt["city"],
-                                         "asn": alt["asn"], "limit": 1})
+                                         "asn": alt["asn"], "limit": 1}, nat)
                 print(text)
         if row:
             rows.append(row)
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w", encoding="utf-8") as f:
     json.dump(rows, f, ensure_ascii=False)
+with open(os.path.join(os.environ["DATA_DIR"], "go-notes.json"), "w", encoding="utf-8") as f:
+    json.dump(notes, f, ensure_ascii=False)
 PY
 fi
 
@@ -420,6 +452,9 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
       [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping $pingfam $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true; }
     else
       echo "没有 ping, 跳过 ping"
+    fi
+    if grep -qi 'operation not permitted\|permission denied' "$rfile" 2>/dev/null; then
+      echo "(容器/系统没给 ping 权限: 回程 ping 测不了, 这是机器权限问题不是线路问题)" | tee -a "$rfile"
     fi
     if [ "$QUICK" = 1 ]; then
       echo "(quick 模式跳过逐跳)"
@@ -598,8 +633,12 @@ def quality(segs, total_ms):
             return "普通 " + n
     return "国际段 " + "/".join(names[-2:]) if names else "无数据"
 
+try:
+    notes = json.load(open(os.path.join(DATA, "go-notes.json"), encoding="utf-8"))
+except Exception:
+    notes = []
 result = {"generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
-          "go": go_rows, "return": ret_rows}
+          "notes": notes, "go": go_rows, "return": ret_rows}
 if os.environ.get("JSON_FILE"):
     try:
         with open(os.environ["JSON_FILE"], "w", encoding="utf-8") as f:
@@ -609,6 +648,8 @@ if os.environ.get("JSON_FILE"):
         print("JSON 保存失败:", e)
 
 print("\n=== 结论摘要 (线路定性仅供参考, 需结合逐跳人工判断) ===")
+for n in notes:
+    print("注:", n)
 for stack in ("IPv4", "IPv6"):
     for r in go_rows:
         if r["stack"] != stack:
@@ -616,9 +657,10 @@ for stack in ("IPv4", "IPv6"):
         segs = segments(r["hops"])
         total = segs[-1][1] if segs else r.get("tcp_avg")
         tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
+        nat_tag = " NAT入口" if r.get("nat") else ""
         print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
-              f'{total:.0f}ms{tcp}' if total else
-              f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据')
+              f'{total:.0f}ms{tcp}{nat_tag}' if total else
+              f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据{nat_tag}')
     for r in ret_rows:
         if r["stack"] != stack:
             continue
@@ -683,11 +725,11 @@ for stack in ("IPv4", "IPv6"):
     for r in grows:
         segs = segments(r["hops"])
         total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
-        note = quality(segs, segs[-1][1] if segs else None)
+        note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, segs[-1][1] if segs else None)
         if r.get("tcp_avg") is not None:
             note += f' · TCP 中位数 {r["tcp_avg"]:.0f}ms (丢包 {r.get("tcp_loss") or 0:.0f}%)'
         body.append(row_html(f'{r["city"]} {r["carrier"]}', f'AS{r["asn"]}',
-                             segs, "本机 " + r["target"], total, note))
+                             segs, ("NAT入口 " if r.get("nat") else "本机 ") + r["target"], total, note))
     if rrows:
         body.append(f"<h2>{stack} 回程</h2>")
         for r in rrows:
