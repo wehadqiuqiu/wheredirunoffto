@@ -11,14 +11,14 @@
 ## 用法
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/qiuqiu-com/not/main/route-test.sh) | tee result.txt
+bash <(curl -Ls https://raw.githubusercontent.com/qiuqiu-com/wheredirunoffto/main/route-test.sh) | tee result.txt
 ```
 
 或克隆仓库：
 
 ```bash
-git clone https://github.com/qiuqiu-com/not.git
-cd not
+git clone https://github.com/qiuqiu-com/wheredirunoffto.git
+cd wheredirunoffto
 chmod +x route-test.sh
 ./route-test.sh | tee result.txt
 ```
