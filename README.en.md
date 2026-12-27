@@ -95,7 +95,7 @@ Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is en
 
 ## What traces it leaves
 
-- **On the machine, almost none**: nothing installed, no config/firewall/sysctl changes, no service restarts (deps install only with explicit `--bootstrap`); the temp directory is removed on exit, including interrupts. What remains is the `result.txt` your `tee` wrote, the `route-test.html` from `--share/--html` (current directory, delete freely), and the command itself in shell history.
+- **On the machine, almost none**: nothing installed, no config/firewall/sysctl changes, no service restarts (deps install only with explicit `--bootstrap`); the temp directory is removed on exit, including interrupts. By default only the `result.txt` from `tee` and the `route-test.html` from `--share/--html` remain; add `--no-trace` to delete those files (and JSON) on exit, leaving nothing on the machine. The command in shell history is beyond the script's reach (a child process cannot clear its parent shell) — run `history -c; history -w` yourself before `exit`; the SSH login itself is in system logs (auth.log/journal), which need root to touch and should be left alone.
 - **On the network, unavoidable parts**: inbound must send the machine's full IP to Globalping (probes need a target) and leaves a measurement record there; hop ASN lookup sends hop IPs to ip-api.com (your own IP is not sent; `--no-asn` disables it); `--share` uploads the masked route map to temp.sh for ~3 days, viewable by anyone with the link — omit it to upload nothing. If you don't want Globalping to know the IP, use `--return-only`.
 - On the provider side it's just ordinary ping/traceroute traffic.
 
