@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.14.1"
+VERSION="0.15.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -516,6 +516,37 @@ for s in os.environ.get("STACKS", "4 6").split():
         print(f"\n=== IPv{s} 本机地址获取失败, 跳过: {e} ===")
         notes.append(f"IPv{s} 去程跳过: {e}")
 
+class GPError(Exception):
+    def __init__(self, code, msg=""):
+        super().__init__(f"HTTP {code} {msg}".strip()); self.code = code
+
+def gp_json(url, body=None):
+    # urllib 调 Globalping 偶发 Remote closed / IncompleteRead; 优先 curl
+    import shutil
+    tok = os.environ.get("GLOBALPING_TOKEN", "").strip()
+    if shutil.which("curl"):
+        cmd = ["curl", "-sS", "--compressed", "-m", "30", "-w", "\n%{http_code}"]
+        if tok:
+            cmd += ["-H", "Authorization: Bearer " + tok]
+        if body is not None:
+            cmd += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
+        p = subprocess.run(cmd + [url], input=json.dumps(body).encode() if body is not None else None,
+                           capture_output=True)
+        out = p.stdout.decode("utf-8", "replace")
+        text, _, code = out.rpartition("\n")
+        if p.returncode != 0 or not code.strip().isdigit():
+            raise GPError(0, p.stderr.decode("utf-8", "replace").strip()[:120])
+        if int(code) >= 400:
+            raise GPError(int(code), text[:200])
+        return json.loads(text)
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
+                                 headers=gp_headers({"Content-Type": "application/json"} if body is not None else None))
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise GPError(e.code)
+
 def measure_one(name, target, masked, loc, nat=False):
     tcp_port = int(os.environ.get("TCP_PORT", "443") or 0)
     dest = f"NAT入口 {masked}" if nat else f"本机 {masked}"
@@ -526,14 +557,14 @@ def measure_one(name, target, masked, loc, nat=False):
         last = None
         for attempt in range(4):
             try:
-                req = urllib.request.Request("https://api.globalping.io/v1/measurements",
-                    data=json.dumps(body).encode(), headers=gp_headers({"Content-Type": "application/json"}))
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    return json.load(r)["id"]
-            except urllib.error.HTTPError as e:
+                return gp_json("https://api.globalping.io/v1/measurements", body)["id"]
+            except GPError as e:
                 last = e
-                if e.code != 429 and e.code < 500:
+                if e.code != 0 and e.code != 429 and e.code < 500:
                     raise
+                time.sleep(3 * (attempt + 1))
+            except Exception as e:
+                last = e
                 time.sleep(3 * (attempt + 1))
         raise last
     def poll(mid, tries=60):
@@ -541,15 +572,15 @@ def measure_one(name, target, masked, loc, nat=False):
         for _ in range(tries):
             time.sleep(3)
             try:
-                req = urllib.request.Request(
-                    f"https://api.globalping.io/v1/measurements/{mid}", headers=gp_headers())
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    data = json.load(r)
-            except urllib.error.HTTPError as e:
-                if e.code == 429 or e.code >= 500:
+                data = gp_json(f"https://api.globalping.io/v1/measurements/{mid}")
+            except GPError as e:
+                if e.code == 0 or e.code == 429 or e.code >= 500:
                     time.sleep(5)
                     continue
                 raise
+            except Exception:
+                time.sleep(5)
+                continue
             if data.get("status") != "in-progress":
                 break
         return data
@@ -564,7 +595,7 @@ def measure_one(name, target, masked, loc, nat=False):
             if nat and tcp_port > 0:
                 body["measurementOptions"] = {"protocol": "TCP", "port": tcp_port}
             mid = create(body)
-        except urllib.error.HTTPError as e:
+        except GPError as e:
             out.append(f"Globalping 创建失败 (探针可能已下线或不支持该协议栈) {e.code}")
             return None, "\n".join(out)
         except Exception as e:
@@ -586,8 +617,11 @@ def measure_one(name, target, masked, loc, nat=False):
         for h in res.get("hops", []):
             rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
             hip = h.get("resolvedAddress")
-            _a = ipaddress.ip_address(hip)
-            hops.append({"ip": masked if hip == target or not _a.is_global else hip,
+            try:
+                _global = ipaddress.ip_address(hip).is_global
+            except Exception:
+                _global = False
+            hops.append({"ip": masked if hip == target or not _global else hip,
                          "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
         tcp_avg = tcp_loss = None
         if tcp_port > 0:
