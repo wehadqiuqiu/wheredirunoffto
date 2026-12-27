@@ -476,15 +476,16 @@ doc = f"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>三网去回程线路图</title>
 <style>
-body{{background:#0f1420;color:#e8ecf4;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;padding:20px}}
+body{{background:#0f1420;color:#e8ecf4;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;padding:20px;box-sizing:border-box}}
 h1{{font-size:20px;margin:0 0 4px}} h2{{font-size:15px;color:#9fb3d9;margin:22px 0 10px}}
 .meta,.note{{color:#8b96ad;font-size:12px}} .note{{margin:-4px 0 10px 4px}}
-.row{{display:flex;align-items:center;flex-wrap:wrap;gap:0;margin:0 0 14px}}
-.node{{background:#1a2338;border:1px solid #2c3a5c;border-radius:10px;padding:8px 12px;text-align:center;min-width:74px}}
+.row{{display:flex;align-items:center;flex-wrap:nowrap;gap:0;margin:0 0 14px;overflow-x:auto;padding:18px 2px 6px;-webkit-overflow-scrolling:touch}}
+.node{{background:#1a2338;border:1px solid #2c3a5c;border-radius:10px;padding:8px 12px;text-align:center;min-width:74px;flex:0 0 auto}}
 .node .t{{font-weight:600;font-size:14px}} .node .s{{color:#8b96ad;font-size:11px;margin-top:2px}}
 .link{{flex:0 0 44px;height:2px;background:#3d5a99;position:relative;margin:0 2px}}
 .link span{{position:absolute;top:-16px;left:50%;transform:translateX(-50%);font-size:11px;color:#7fa6e8;white-space:nowrap}}
-.pill{{background:#1f6f43;border-radius:999px;padding:5px 12px;font-weight:700;margin-left:12px}}
+.pill{{background:#1f6f43;border-radius:999px;padding:5px 12px;font-weight:700;margin-left:12px;flex:0 0 auto}}
+@media (max-width:640px){{body{{padding:14px 10px}}h1{{font-size:18px}}.node{{min-width:62px;padding:7px 9px}}.node .t{{font-size:13px}}.link{{flex-basis:34px}}}}
 footer{{color:#8b96ad;font-size:12px;margin-top:24px;line-height:1.7}}
 </style></head><body>
 <h1>三网去回程线路图</h1>
