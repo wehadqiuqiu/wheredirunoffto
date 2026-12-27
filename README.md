@@ -20,8 +20,6 @@
 
 ## 用法
 
-一键复制（点代码块右上角的复制按钮），粘到 VPS 终端回车：
-
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee result.txt
 ```
