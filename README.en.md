@@ -15,7 +15,7 @@ Dual-stack route test for China's three major carriers: run it on your VPS to me
 - **Inbound**: [Globalping](https://globalping.io) probes inside mainland China traceroute to your machine. Five default regions (Beijing / Shanghai / Guangzhou / Wuhan / Chongqing); per region it picks up to 2 residential probes across the three carriers (datacenter probes excluded) from the currently online pool. Probes come and go, so selection happens live on every run — nothing is hardcoded.
 - **Return**: your machine runs `ping` + `mtr`/`traceroute` to carrier anchors maintained by NextTrace (landing on Telecom 163, Unicom 4837, Mobile CMNET). Guangzhou by default; Beijing / Shanghai / Guangzhou in any combination.
 - Read-only by default: installs nothing, changes no config / firewall / sysctl / qdisc, restarts no services (only an explicit `--bootstrap` installs dependencies).
-- `--html` additionally generates a self-contained graphical route map (nodes + links + per-segment latency + total), viewable in any browser and easy to screenshot, with no external resources.
+- `--html` additionally generates a self-contained graphical route map (nodes + links + per-segment latency + total), viewable in any browser and easy to screenshot, with no external resources; add `--share` to upload it to temp.sh for a link (expires in ~3 days, handy on a phone; nothing is uploaded by default).
 - Your IP and private hop addresses are masked in all output (text/JSON/HTML/doctor), and the hostname is never printed. Note: inbound measurement necessarily sends your full IP to the Globalping API so probes can measure it; hop ASN lookup sends hop IPs to ip-api.com (your own IP is masked and not sent; `--no-asn` disables it).
 
 ## Usage
@@ -53,6 +53,7 @@ A full run takes about 2–3 minutes (more return cities, longer); don't interru
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # manually set inbound target (NAT / multi-IP)
 ./route-test.sh --html          # also generate graphical route map route-test.html
+./route-test.sh --share         # upload route map to temp.sh for a link (~3 days)
 ./route-test.sh --json=result.json  # also save structured JSON result
 ./route-test.sh --quick             # quick mode: TCP latency + return ping only, no per-hop
 ./route-test.sh --compare old.json  # compare latency against a previous --json result
