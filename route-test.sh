@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.19.1"
+VERSION="0.19.2"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -459,9 +459,7 @@ def select_by_regions(regions, probes):
         pref = [4134, 4837, 9808, 9929, 4809, 4808, 17621]
         here = sorted((p for p in probes if p["city"] and p["city"].lower() == city.lower()),
                       key=lambda p: pref.index(p["asn"]) if p["asn"] in pref else 99)
-        if not here and len(regions) > 1:
-            print(f"地区 {region}: 当前没有三网家宽探针, 跳过")
-            continue
+        # 该城无探针也走补齐, 保证每座选中的城市都有一页
         # 每地区最多 2 个, 优先不同运营商; 优先顺序按地区轮换, 五地区 collectively 覆盖三网
         carriers = ("电信", "联通", "移动")
         order = carriers[idx % 3:] + carriers[:idx % 3]
