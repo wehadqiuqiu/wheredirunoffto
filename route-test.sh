@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.18.2"
+VERSION="0.18.3"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -880,7 +880,7 @@ PREFIXES = [
 ]
 
 ASN_NAMES = {4134: "CT-163", 4809: "CN2", 4837: "CU-4837", 9929: "CU-9929",
-             9808: "CMNET", 58453: "CMI", 58807: "CMIN2", 6939: "HE", 2914: "NTT", 2497: "IIJ",
+             9808: "CMNET", 58453: "CMI", 58807: "CMIN2", 10099: "CU-10099", 6939: "HE", 2914: "NTT", 2497: "IIJ",
              17676: "SoftBank", 3356: "Lumen", 174: "Cogent", 1299: "Arelion",
              3257: "GTT", 3491: "PCCW", 6453: "Tata", 9002: "RETN",
              4651: "PCCW", 4637: "Telstra", 7473: "Singtel", 4775: "Globe",
@@ -1021,12 +1021,14 @@ def quality(segs, total_ms):
         return "优质 CN2 GT"
     if has("CU-9929"):
         return "精品 9929"
+    if has("CU-10099"):
+        return "优质 10099"
     if has("HE") and total_ms and total_ms > 180:
         return "疑似绕路 HE"
     for n in ("CT-163", "CU-4837", "CMI"):
         if has(n):
             return "普通 " + n
-    return "国际段 " + "/".join(names[-2:]) if names else "无数据"
+    return "未知 (国际段 " + "/".join(names[-2:]) + ")" if names else "无数据"
 
 try:
     notes = json.load(open(os.path.join(DATA, "go-notes.json"), encoding="utf-8"))
