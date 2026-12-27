@@ -19,13 +19,13 @@
 ## 用法
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/qiuqiu-com/wheredirunoffto/main/route-test.sh) | tee result.txt
+bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee result.txt
 ```
 
 或克隆仓库：
 
 ```bash
-git clone https://github.com/qiuqiu-com/wheredirunoffto.git
+git clone https://github.com/wehadqiuqiu/wheredirunoffto.git
 cd wheredirunoffto
 chmod +x route-test.sh
 ./route-test.sh | tee result.txt
