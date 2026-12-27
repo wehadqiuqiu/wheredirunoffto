@@ -26,6 +26,8 @@
 #   ./route-test.sh --html=图.html     # 指定图形化线路图文件名
 #   ./route-test.sh --json=result.json # 额外保存结构化结果 JSON
 #   ./route-test.sh --tcp-port 8443    # 去程 TCP 延迟测的端口 (默认 443, 0 或 --no-tcp 关闭)
+#   ./route-test.sh --quick            # 快速模式: 只测 TCP 延迟 + 回程 ping, 不做逐跳
+#   ./route-test.sh --compare old.json # 与上次 --json 结果对比 (如中午 vs 晚高峰)
 #   ./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
 #                                      # 回程绑定源地址 (双网卡/多IP 时测节点实际出口)
 #   ./route-test.sh --no-asn           # 不查跳点 ASN (默认批量查 ip-api 标骨干网名)
@@ -52,6 +54,8 @@ TCP_PORT=443
 LOOKUP_ASN=1
 SOURCE4=""
 SOURCE6=""
+QUICK=0
+COMPARE_FILE=""
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
 while [ $# -gt 0 ]; do
@@ -84,6 +88,9 @@ while [ $# -gt 0 ]; do
     --source4=*) SOURCE4="${1#--source4=}" ;;
     --source6) shift; [ $# -gt 0 ] || { echo "--source6 缺值" >&2; exit 1; }; SOURCE6="$1" ;;
     --source6=*) SOURCE6="${1#--source6=}" ;;
+    --quick) QUICK=1 ;;
+    --compare) shift; [ $# -gt 0 ] || { echo "--compare 缺值" >&2; exit 1; }; COMPARE_FILE="$1" ;;
+    --compare=*) COMPARE_FILE="${1#--compare=}" ;;
     --list-probes) LIST_PROBES=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help) grep '^#[^!]' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -119,7 +126,7 @@ echo "协议栈: $STACK_MODE -> IPv$(echo "$STACKS" | sed 's/ / + IPv/g')"
 
 if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
 STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" TARGET4="$TARGET4" TARGET6="$TARGET6" \
-LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" python3 - <<'PY'
+LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" DATA_DIR="$DATA_DIR" TCP_PORT="$TCP_PORT" QUICK="$QUICK" python3 - <<'PY'
 import ipaddress, json, os, re, subprocess, time, urllib.request, urllib.error
 
 ## 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
@@ -283,20 +290,26 @@ def measure_one(name, target, masked, loc):
             if data["status"] != "in-progress":
                 break
         return data
-    try:
-        mid = create({"type": "traceroute", "target": target, "locations": [loc]})
-    except urllib.error.HTTPError as e:
-        out.append(f"Globalping 创建失败 (探针可能已下线或不支持该协议栈) {e.code}")
-        return None, "\n".join(out)
-    except Exception as e:
-        out.append(f"Globalping 请求失败: {e}")
-        return None, "\n".join(out)
-    out.append(f"measurement {mid}")
-    try:
-        data = poll(mid)
-    except Exception as e:
-        out.append(f"Globalping 查询失败: {e}")
-        return None, "\n".join(out)
+    if os.environ.get("QUICK") == "1":
+        data = {"status": "quick", "results": [{"probe": {"city": loc["city"],
+                "asn": loc["asn"], "network": ""},
+                "result": {"status": "quick", "rawOutput": "(quick 模式跳过逐跳)", "hops": []}}]}
+        mid = None
+    else:
+        try:
+            mid = create({"type": "traceroute", "target": target, "locations": [loc]})
+        except urllib.error.HTTPError as e:
+            out.append(f"Globalping 创建失败 (探针可能已下线或不支持该协议栈) {e.code}")
+            return None, "\n".join(out)
+        except Exception as e:
+            out.append(f"Globalping 请求失败: {e}")
+            return None, "\n".join(out)
+        out.append(f"measurement {mid}")
+        try:
+            data = poll(mid)
+        except Exception as e:
+            out.append(f"Globalping 查询失败: {e}")
+            return None, "\n".join(out)
     out.append(f"status {data['status']}")
     row = None
     for item in data.get("results", []):
@@ -343,10 +356,23 @@ rows = []
 if jobs:
     print(f"\n去程共 {len(jobs)} 条, 并行测量中 (探针多时约 1-2 分钟)...")
     with ThreadPoolExecutor(max_workers=8) as ex:
-        for row, text in ex.map(lambda j: measure_one(*j), jobs):
-            print(text)
-            if row:
-                rows.append(row)
+        results = list(ex.map(lambda j: measure_one(*j), jobs))
+    for (name, target, masked, loc), (row, text) in zip(jobs, results):
+        print(text)
+        if row is None:
+            alt = next((pp for pp in probes
+                        if pp["city"] == loc["city"]
+                        and pp["carrier"] == carrier_of(loc["asn"])
+                        and pp["asn"] != loc["asn"]), None)
+            if alt:
+                print(f"\n探针 {loc['city']} AS{loc['asn']} 失败, 换同城同运营商 "
+                      f"AS{alt['asn']} 重试...")
+                row, text = measure_one(name, target, masked,
+                                        {"country": "CN", "city": alt["city"],
+                                         "asn": alt["asn"], "limit": 1})
+                print(text)
+        if row:
+            rows.append(row)
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w") as f:
     json.dump(rows, f, ensure_ascii=False)
 PY
@@ -376,17 +402,17 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     pingopt=""; [ -n "$srcaddr" ] && pingopt="-I $srcaddr"
     if [ "$1" = 6 ] && command -v ping6 >/dev/null 2>&1; then
       ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
-      echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"
-      ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" || true
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"; ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" || true; }
     elif command -v ping >/dev/null 2>&1; then
       ping -$1 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" || true
       pktsz=1472; [ "$1" = 6 ] && pktsz=1452
-      echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"
-      ping -$1 $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping -$1 $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" || true; }
     else
       echo "没有 ping, 跳过 ping"
     fi
-    if command -v mtr >/dev/null 2>&1; then
+    if [ "$QUICK" = 1 ]; then
+      echo "(quick 模式跳过逐跳)"
+    elif command -v mtr >/dev/null 2>&1; then
       mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
     elif command -v traceroute >/dev/null 2>&1; then
       traceroute -$1 -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" || true
@@ -398,7 +424,7 @@ done
 fi
 
 if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
-DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" python3 - <<'PYEOF'
+DATA_DIR="$DATA_DIR" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" python3 - <<'PYEOF'
 import html, ipaddress, json, os, re, time, urllib.request
 
 DATA = os.environ["DATA_DIR"]
@@ -448,7 +474,7 @@ def lookup_asns(rows_list):
     if not ips or os.environ.get("LOOKUP_ASN") == "0":
         return out
     try:
-        body = json.dumps([{"query": ip, "fields": "query,as,org"}
+        body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
                            for ip in ips[:100]]).encode()
         req = urllib.request.Request("http://ip-api.com/batch", data=body,
                                      headers=gp_headers({"Content-Type": "application/json"}))
@@ -461,6 +487,15 @@ def lookup_asns(rows_list):
                     if not name:
                         org = re.sub(r"[^A-Za-z0-9 ]", "", item.get("org", "")).strip()
                         name = " ".join(org.split()[:2]) or f"AS{asn}"
+                    city = {"Tokyo": "东京", "Osaka": "大阪", "Los Angeles": "洛杉矶",
+                            "San Jose": "圣何塞", "Seattle": "西雅图",
+                            "Singapore": "新加坡", "Hong Kong": "香港",
+                            "Seoul": "首尔", "Taipei": "台北",
+                            "Frankfurt": "法兰克福", "London": "伦敦",
+                            "Amsterdam": "阿姆斯特丹", "Paris": "巴黎",
+                            "Sydney": "悉尼"}.get(item.get("city", ""))
+                    if city and item.get("countryCode") != "CN":
+                        name = f"{city}·{name}"
                     out[item["query"]] = name
     except Exception:
         pass
@@ -535,18 +570,20 @@ if os.path.exists(idx):
 ASN_MAP = lookup_asns(go_rows + ret_rows)
 def quality(segs, total_ms):
     names = [n for n, _ in segs]
-    if "CMIN2" in names:
+    def has(key):
+        return any(key in n for n in names)
+    if has("CMIN2"):
         return "精品 CMIN2"
-    if "CN2" in names and "CT-163" not in names:
+    if has("CN2") and not has("CT-163"):
         return "精品 CN2 GIA"
-    if "CN2" in names:
+    if has("CN2"):
         return "优质 CN2 GT"
-    if "CU-9929" in names:
+    if has("CU-9929"):
         return "精品 9929"
-    if "HE" in names and total_ms and total_ms > 180:
+    if has("HE") and total_ms and total_ms > 180:
         return "疑似绕路 HE"
     for n in ("CT-163", "CU-4837", "CMI"):
-        if n in names:
+        if has(n):
             return "普通 " + n
     return "国际段 " + "/".join(names[-2:]) if names else "无数据"
 
@@ -563,8 +600,8 @@ for stack in ("IPv4", "IPv6"):
         if r["stack"] != stack:
             continue
         segs = segments(r["hops"])
-        total = segs[-1][1] if segs else None
-        tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None else ""
+        total = segs[-1][1] if segs else r.get("tcp_avg")
+        tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
         print(f'{stack} 去程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
               f'{total:.0f}ms{tcp}' if total else
               f'{stack} 去程 {r["city"]}{r["carrier"]:<3} 无数据')
@@ -577,6 +614,29 @@ for stack in ("IPv4", "IPv6"):
         print(f'{stack} 回程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
               f'{total:.0f}ms{loss}' if total else
               f'{stack} 回程 {r["city"]}{r["carrier"]:<3} 无数据')
+
+compare = os.environ.get("COMPARE_FILE", "")
+if compare:
+    try:
+        old = json.load(open(compare))
+        print(f"\n=== 与 {compare} 对比 (旧 -> 新) ===")
+        def totals(rows_list, is_go):
+            out = {}
+            for r in rows_list:
+                segs = segments(r.get("hops", []))
+                total = (r.get("ping_avg") if not is_go else None) or (segs[-1][1] if segs else None)
+                key = (r["stack"], "去程" if is_go else "回程",
+                       r.get("city", ""), r.get("carrier", ""))
+                out[key] = total
+            return out
+        old_t = {**totals(old.get("go", []), True), **totals(old.get("return", []), False)}
+        new_t = {**totals(go_rows, True), **totals(ret_rows, False)}
+        for key in sorted(set(old_t) & set(new_t)):
+            o, n = old_t[key], new_t[key]
+            if o and n:
+                print(f'{" ".join(key):<28} {o:.0f}ms -> {n:.0f}ms ({n - o:+.0f}ms)')
+    except Exception as e:
+        print("对比失败:", e)
 
 if not os.environ.get("HTML_FILE"):
     raise SystemExit(0)
