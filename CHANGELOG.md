@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.21.2
+- 补齐备注写到每条线路下面 (线路图 + 文本摘要), 不再只在选探针时打印一次
+
 ## v0.21.1
 - 输出文件改带日期时间的仓库同名 (wheredirunoffto-YYYYMMDD-HHMMSS.txt/html/json), 不再用 result.txt 这种常见名覆盖已有文件; --no-trace 只删本次运行产生的文件
 
