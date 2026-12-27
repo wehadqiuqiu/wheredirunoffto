@@ -5,6 +5,7 @@
 - **去程**：调用 [Globalping](https://globalping.io) 国内探针对本机 IP 做 traceroute。默认 5 个常见地区（北京 / 上海 / 广州 / 武汉 / 重庆），每地区自动从当前在线探针里挑三网家宽探针（排除机房探针），最多 2 个、优先不同运营商。探针会上下线，脚本每次运行实时选，不写死某个探针。
 - **回程**：本机 `ping` + `mtr`/`traceroute` 到三网锚点（NextTrace 维护，分别落在电信 163、联通 4837、移动 CMNET）。默认广州，可选北京 / 上海 / 广州任意组合。
 - 只读测试：不安装软件、不改配置 / 防火墙 / sysctl / qdisc、不重启服务。
+- 加 `--html` 会额外生成自包含的图形化线路图（节点 + 连线 + 段间延迟 + 总延迟），浏览器打开即可看、截图分享，不依赖任何外部资源。
 - 输出里本机 IP 已打码，也不打印主机名。注意：去程原理上需要把本机完整 IP 发给 Globalping API 才能让探针测它。
 
 ## 用法
@@ -40,6 +41,8 @@ chmod +x route-test.sh
                                 # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # NAT / 多 IP 时手动指定去程目标
+./route-test.sh --html          # 额外生成图形化线路图 route-test.html
+./route-test.sh --json=result.json  # 额外保存结构化结果 JSON
 ./route-test.sh --list-probes   # 看当前国内三网可用探针
 ./route-test.sh --dry-run       # 只看将选用的探针, 不发测量
 ```
