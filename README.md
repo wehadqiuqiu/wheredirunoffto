@@ -72,11 +72,12 @@ chmod +x route-test.sh
 
 也可以用环境变量 `ROUTE_TEST_REGIONS` / `ROUTE_TEST_PROBES` / `ROUTE_TEST_RETURN_CITIES`，参数优先。
 
-依赖：`python3`（核心）、`ip`、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。脚本是 POSIX sh，Alpine/BusyBox 的 ash 能直接跑，不需要 bash。NAT 鸡/小内存机器一条命令搞定依赖加体检：`wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --bootstrap --doctor`（`--bootstrap` 是显式开启才用 apk/apt 装 python3 等依赖，默认不装、不改配置）。也可以先跑 `--doctor` 体检：查依赖、ping 权限、出站 HTTPS 是否通、本机是公网还是 NAT 形态，并给出 apk/apt 安装命令（脚本本身不自动安装）。Alpine 没 curl 时可用 wget 拉脚本：`wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --doctor`（wget 报证书错误先 `apk add ca-certificates curl`）。NAT 机器自动取到的地址不是公网 IP 时去程会跳过并提示，用 `--target4` / `--target6` 指定公网 IP 即可。
+依赖：`python3`（核心）、`ip`、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。脚本是 POSIX sh，Alpine/BusyBox 的 ash 能直接跑，不需要 bash。也可以先跑 `--doctor` 体检：查依赖、ping 权限、出站 HTTPS 是否通、本机是公网还是 NAT 形态，并给出 apk/apt 安装命令（脚本本身不自动安装）。
 
 ## 关于nat小鸡的用法
 
-- 典型形态是 IPv4 NAT + IPv6 公网：IPv6 正常测，IPv4 默认只测回程、去程跳过（摘要里会注明原因），这是对的，不要把商家网关的线路当机器本身的。
+- nat 小鸡一般只有一个共享的公网入口 IP 加几个映射端口，本机拿到的是私网地址，很多还是单栈。自动取到的地址不是公网 IP 时去程会跳过并提示（摘要里注明原因），这是对的，不要把商家网关的线路当机器本身的；回程照常测。少数带公网 IPv6 的，IPv6 那栈正常测。
+- 小内存机器一条命令搞定依赖加体检：`wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --bootstrap --doctor`（`--bootstrap` 显式开启才用 apk/apt 装 python3 等依赖，默认不装、不改配置）。Alpine 没 curl 时可用 wget 拉脚本：`wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --doctor`（wget 报证书错误先 `apk add ca-certificates curl`）。
 - 想测 IPv4 去程：`--target4` 填商家给的**公网入口 IP**，`--tcp-port` 填**映射后的外部端口**（不是机器内部端口，也不是默认 443）。脚本会自动识别 NAT 并改用 TCP traceroute 打映射端口穿 NAT，结果标「NAT入口」。例：`./route-test.sh --target4 商家公网入口IP --tcp-port 映射外部端口 --html`。
 - 本机地址看着像公网但端口是共享的（商家 1:1 映射类），用 `--nat4` / `--nat6` / `--nat` 强制按 NAT 处理。
 - 没映射端口就别测去程：ICMP 只能测到商家网关。回程不受 NAT 影响，照常测；容器没给 ping 权限时脚本会明确提示，那是权限问题不是线路问题。
