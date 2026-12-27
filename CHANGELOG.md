@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.14.1
+- 探针列表改 curl/wget 拉取: urllib 拉 2.4MB 列表偶发截断 (IncompleteRead), 导致去程整段被跳过只剩回程
+
 ## v0.14.0
 - AWS 等云机网卡私网 IP 时, 从云元数据 (169.254.169.254) 取公网 IPv4 测去程 (此前误判 NAT 跳过去程)
 
