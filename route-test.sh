@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.16.0"
+VERSION="0.16.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -429,6 +429,22 @@ def select_by_regions(regions, probes):
                 break
         for p in picked:
             locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
+        if len(regions) == 1:
+            # 单城三网不全时自动从其他城市补齐缺的运营商, 小字备注来源
+            for want in carriers:
+                if want in seen_carrier:
+                    continue
+                for fb in ("Guangzhou", "Beijing", "Shanghai", "Wuhan", "Chongqing"):
+                    if fb.lower() == city.lower():
+                        continue
+                    cand = [p for p in probes if p["city"] and p["city"].lower() == fb.lower()
+                            and p["carrier"] == want]
+                    if cand:
+                        p = cand[0]
+                        locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1})
+                        print(f"  (注: {region}无{want}探针, 以 {p['city']} {want} 补齐)")
+                        seen_carrier.add(want)
+                        break
     return locs
 
 try:
