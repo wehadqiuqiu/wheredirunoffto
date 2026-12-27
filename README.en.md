@@ -12,7 +12,7 @@
 
 Dual-stack route test for China's three major carriers: run it on your VPS to measure both directions (inbound and return) over IPv4 + IPv6 to China Telecom / China Unicom / China Mobile, with an auto-generated graphical route map.
 
-- **Inbound**: [Globalping](https://globalping.io) probes inside mainland China traceroute to your machine. Five default regions (Beijing / Shanghai / Guangzhou / Wuhan / Chongqing); per region it picks up to 2 residential probes across the three carriers (datacenter probes excluded) from the currently online pool. Probes come and go, so selection happens live on every run — nothing is hardcoded.
+- **Inbound**: [Globalping](https://globalping.io) probes inside mainland China traceroute to your machine. On a TTY it prompts for cities (Beijing / Shanghai / Guangzhou / Wuhan / Chongqing / more, multi-select, Guangzhou by default) and picks residential three-carrier probes (datacenter probes excluded), filling any missing carrier from another city with a note; non-TTY runs default to five regions. Probes come and go, so selection happens live on every run — nothing is hardcoded.
 - **Return**: your machine runs `ping` + `mtr`/`traceroute` to carrier anchors maintained by NextTrace (landing on Telecom 163, Unicom 4837, Mobile CMNET). Guangzhou by default; Beijing / Shanghai / Guangzhou in any combination.
 - Read-only by default: installs nothing, changes no config / firewall / sysctl / qdisc, restarts no services (only an explicit `--bootstrap` installs dependencies).
 - `--html` additionally generates a self-contained graphical route map (nodes + links + per-segment latency + total), viewable in any browser and easy to screenshot, with no external resources; add `--share` to upload it to temp.sh for a link (expires in ~3 days, handy on a phone; nothing is uploaded by default).
@@ -51,7 +51,7 @@ A full run takes about 2–3 minutes (more return cities, longer); don't interru
 ./route-test.sh --go-only       # inbound only
 ./route-test.sh --return-only   # return only
 
-./route-test.sh --city Guangzhou # single city: its three-carrier probes + same-city return anchor (interactive a-f prompt on a TTY)
+./route-test.sh --city Guangzhou,Guilin # cities, multi-select (or --city ac; interactive a-f prompt on a TTY, Guangzhou default)
 ./route-test.sh --regions Beijing,Shanghai,Chengdu
                                 # custom inbound regions (Chinese or English)
 ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
@@ -68,7 +68,7 @@ A full run takes about 2–3 minutes (more return cities, longer); don't interru
 ./route-test.sh --compare old.json  # compare latency against a previous --json result
 ./route-test.sh --tcp-port 8443     # port for inbound TCP latency (default 443; change if your node isn't on 443)
 ./route-test.sh --no-tcp            # skip TCP latency
-./route-test.sh --no-asn            # skip hop ASN lookup (default: ip-api labels backbone/city)
+./route-test.sh --no-asn            # skip hop ASN lookup (default: ip-api labels backbone)
 ./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
                                     # bind return source address (multi-NIC / multi-IP)
 ./route-test.sh --help              # full usage
@@ -95,9 +95,9 @@ Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is en
 ## Output
 
 - The text ends with a **summary table**: direction / city / carrier / route quality (premium CMIN2, CN2 GIA, 9929 / good CN2 GT / plain 163, 4837, CMI / suspected HE detour) / latency / loss per route — screenshot just that part to share. Quality is judged from the hop ASN sequence, for reference only.
-- Inbound runs in parallel; five regions dual-stack takes about 1–2 minutes. TCP latency is the median of 5 packets, with jitter reported.
+- Inbound runs in parallel; dual-stack takes about 1–2 minutes. TCP latency is the median of 5 packets, with jitter reported.
 - Return path adds a large-packet ping set (1472B/1452B) besides the small-packet one; large packets failing or spiking usually means MTU/QoS issues.
-- A failed probe automatically retries once with another probe in the same city and carrier; hops are labeled with cities (e.g. Tokyo·NTT, Los Angeles·HE), so detours are obvious at a glance.
+- A failed probe automatically retries once with another probe in the same city and carrier; hops are labeled with backbone names (e.g. NTT, HE, CMI), so detours are obvious at a glance.
 - Globalping anonymous limit is 250 tests/hour; set `GLOBALPING_TOKEN` to raise it to 500 (sent only as a request header, never printed).
 
 If not a single measurement produced data, the script exits with code 3 (handy for scripting/CI); 0 means data was collected.
