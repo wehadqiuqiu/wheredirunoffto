@@ -3,7 +3,7 @@
 # 去程: Globalping 国内探针 对本机 IPv4 / IPv6 做 traceroute
 #       默认 5 个常见地区: 北京 / 上海 / 广州 / 武汉 / 重庆
 #       每地区自动从当前在线探针里挑三网 (电信/联通/移动) 家宽探针, 最多 2 个
-# 回程: 本机 ping + mtr/traceroute 到广州三网锚点 (NextTrace 维护)
+# 回程: 本机 ping + mtr/traceroute 到三网锚点 (NextTrace 维护, 默认广州, 可选北京/上海)
 # 只读测试: 不安装软件, 不改配置/防火墙/sysctl/qdisc, 不重启服务
 # 输出中本机 IP 已打码; 注意去程需要把本机完整 IP 发给 Globalping API
 #
@@ -13,13 +13,17 @@
 #   ./route-test.sh --ipv4-only        # 只测 IPv4
 #   ./route-test.sh --go-only          # 只测去程
 #   ./route-test.sh --return-only      # 只测回程
-#   ./route-test.sh --regions 北京,上海,桂林
+#   ./route-test.sh --regions 北京,上海,成都
 #                                      # 自定义地区 (中英文都行, 逗号分隔)
-#   ./route-test.sh --probes Guilin:4134,Shanghai:4837,Guangzhou:9808
+#   ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
 #                                      # 自定义探针 (城市:ASN, 逗号分隔, 优先级最高)
+#   ./route-test.sh --return-cities pek,sha,can
+#                                      # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
+#   ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
+#                                      # NAT/多IP 时手动指定去程目标 (默认自动取本机公网IP)
 #   ./route-test.sh --list-probes      # 列出当前国内三网可用探针
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
-# 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES (同上, 参数优先)
+# 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 
@@ -28,6 +32,9 @@ DO_GO=1
 DO_RETURN=1
 REGIONS="${ROUTE_TEST_REGIONS:-Beijing,Shanghai,Guangzhou,Wuhan,Chongqing}"
 PROBES="${ROUTE_TEST_PROBES:-}"
+RETURN_CITIES="${ROUTE_TEST_RETURN_CITIES:-can}"
+TARGET4=""
+TARGET6=""
 LIST_PROBES=0
 DRY_RUN=0
 while [ $# -gt 0 ]; do
@@ -40,6 +47,12 @@ while [ $# -gt 0 ]; do
     --regions=*) REGIONS="${1#--regions=}" ;;
     --probes) shift; [ $# -gt 0 ] || { echo "--probes 缺值" >&2; exit 1; }; PROBES="$1" ;;
     --probes=*) PROBES="${1#--probes=}" ;;
+    --return-cities) shift; [ $# -gt 0 ] || { echo "--return-cities 缺值" >&2; exit 1; }; RETURN_CITIES="$1" ;;
+    --return-cities=*) RETURN_CITIES="${1#--return-cities=}" ;;
+    --target4) shift; [ $# -gt 0 ] || { echo "--target4 缺值" >&2; exit 1; }; TARGET4="$1" ;;
+    --target4=*) TARGET4="${1#--target4=}" ;;
+    --target6) shift; [ $# -gt 0 ] || { echo "--target6 缺值" >&2; exit 1; }; TARGET6="$1" ;;
+    --target6=*) TARGET6="${1#--target6=}" ;;
     --list-probes) LIST_PROBES=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help) grep '^#[^!]' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -53,16 +66,15 @@ if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
   command -v ip >/dev/null 2>&1 || { echo "缺 ip 命令 (iproute2), 脚本无法运行" >&2; exit 1; }
 fi
 
-echo "=== host ==="
-hostname
+echo "=== route-test ==="
 date
 
 if [ "$DO_GO" = 1 ] || [ "$LIST_PROBES" = 1 ]; then
-STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" \
+STACKS="$STACKS" REGIONS="$REGIONS" PROBES="$PROBES" TARGET4="$TARGET4" TARGET6="$TARGET6" \
 LIST_PROBES="$LIST_PROBES" DRY_RUN="$DRY_RUN" python3 - <<'PY'
-import json, os, re, subprocess, time, urllib.request, urllib.error
+import ipaddress, json, os, re, subprocess, time, urllib.request, urllib.error
 
-# 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
+## 三网 ASN (骨干 + 省网); 机房/云厂商探针不在内, datacenter 标签的也排除
 CARRIERS = [
     ("电信", {4134, 4809, 58466}),
     ("联通", {4837, 9929, 4808, 17621}),
@@ -109,7 +121,7 @@ def parse_custom(spec):
         city, _, asn = part.partition(":")
         city = ALIASES.get(city.strip(), city.strip())
         if not city or not asn.strip().isdigit():
-            print(f"探针格式不对: {part} (应为 城市:ASN, 如 Guilin:4134)")
+            print(f"探针格式不对: {part} (应为 城市:ASN, 如 Beijing:9808)")
             continue
         locs.append({"country": "CN", "city": city, "asn": int(asn), "limit": 1})
     return locs
@@ -147,7 +159,7 @@ if os.environ.get("LIST_PROBES") == "1":
     print("\n=== 当前国内三网可用探针 ===")
     for p in sorted(probes, key=lambda x: (x["city"], x["carrier"])):
         print(f"{p['city']}:{p['asn']}  {p['carrier']}  {p['network']}")
-    print("\n自定义示例: ./route-test.sh --probes Guilin:4134,Shanghai:4837,Guangzhou:9808")
+    print("\n自定义示例: ./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134")
     raise SystemExit(0)
 
 custom = os.environ.get("PROBES", "").strip()
@@ -171,15 +183,29 @@ def src(fam, dst):
     out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True)
     return re.search(r"src (\S+)", out).group(1)
 
+def mask(ip):
+    addr = ipaddress.ip_address(ip)
+    if addr.version == 4:
+        return ".".join(ip.split(".")[:2]) + ".*.*"
+    return ":".join(addr.exploded.split(":")[:3]) + ":****"
+
 targets = []
 for s in os.environ.get("STACKS", "4 6").split():
+    manual = os.environ.get("TARGET" + s, "").strip()
     try:
-        if s == "4":
-            v4 = src("-4", "211.136.192.6")
-            targets.append(("IPv4", v4, ".".join(v4.split(".")[:2]) + ".*.*"))
+        if manual:
+            ip = str(ipaddress.ip_address(manual))
+            if ipaddress.ip_address(ip).version != int(s):
+                raise ValueError(f"--target{s} 不是 IPv{s} 地址")
+        elif s == "4":
+            ip = src("-4", "1.1.1.1")
         else:
-            v6 = src("-6", "2409:8088::a")
-            targets.append(("IPv6", v6, ":".join(v6.split(":")[:3]) + ":****"))
+            ip = src("-6", "2606:4700:4700::1111")
+        if not ipaddress.ip_address(ip).is_global:
+            print(f"\n=== IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT?), 去程跳过; "
+                  f"有公网 IP 可用 --target{s} 指定 ===")
+            continue
+        targets.append((f"IPv{s}", ip, mask(ip)))
     except Exception as e:
         print(f"\n=== IPv{s} 本机地址获取失败, 跳过: {e} ===")
 
@@ -221,26 +247,34 @@ fi
 
 if [ "$DO_RETURN" = 1 ] && [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
 echo
-echo "=== 回程 本机 -> 广州三网锚点 ==="
-for spec in \
-  "4 电信 ipv4.can-4134.endpoint.nxtrace.org" \
-  "4 联通 ipv4.can-4837.endpoint.nxtrace.org" \
-  "4 移动 ipv4.can-9808.endpoint.nxtrace.org" \
-  "6 电信 ipv6.can-4134.endpoint.nxtrace.org" \
-  "6 联通 ipv6.can-4837.endpoint.nxtrace.org" \
-  "6 移动 ipv6.can-9808.endpoint.nxtrace.org"; do
-  set -- $spec
-  case " $STACKS " in *" $1 "*) ;; *) continue ;; esac
-  echo
-  echo "--- IPv$1 $2 $3 ---"
-  ping -$1 -c 10 -W 2 "$3" || true
-  if command -v mtr >/dev/null 2>&1; then
-    mtr -$1 -r -c 10 "$3" || true
-  elif command -v traceroute >/dev/null 2>&1; then
-    traceroute -$1 -w 2 -q 2 -m 30 "$3" || true
-  else
-    echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
-  fi
+echo "=== 回程 本机 -> 三网锚点 (城市: $RETURN_CITIES) ==="
+for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
+  case "$city" in
+    pek|北京) city=pek; cityname=北京 ;;
+    sha|上海) city=sha; cityname=上海 ;;
+    can|广州) city=can; cityname=广州 ;;
+    *) echo "未知回程城市: $city (可选 pek/sha/can), 跳过"; continue ;;
+  esac
+  for spec in "4 电信 4134" "4 联通 4837" "4 移动 9808" \
+              "6 电信 4134" "6 联通 4837" "6 移动 9808"; do
+    set -- $spec
+    case " $STACKS " in *" $1 "*) ;; *) continue ;; esac
+    host="ipv$1.$city-$3.endpoint.nxtrace.org"
+    echo
+    echo "--- IPv$1 $cityname$2 $host ---"
+    if command -v ping >/dev/null 2>&1; then
+      ping -$1 -c 10 -W 2 "$host" || true
+    else
+      echo "没有 ping, 跳过 ping"
+    fi
+    if command -v mtr >/dev/null 2>&1; then
+      mtr -$1 -r -c 10 "$host" || true
+    elif command -v traceroute >/dev/null 2>&1; then
+      traceroute -$1 -w 2 -q 2 -m 30 "$host" || true
+    else
+      echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
+    fi
+  done
 done
 fi
 

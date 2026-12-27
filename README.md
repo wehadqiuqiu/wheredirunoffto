@@ -1,11 +1,11 @@
 # 双栈三网去回程测试脚本
 
-在 VPS 本机运行，测 IPv4 + IPv6 双栈的三网去程和回程。
+在 VPS 本机运行，测 IPv4 + IPv6 双栈到国内三网（电信 / 联通 / 移动）的去程和回程。
 
-- **去程**：调用 Globalping 国内探针 对本机 IP 做 traceroute。默认 5 个常见地区（北京 / 上海 / 广州 / 武汉 / 重庆），每地区自动从当前在线探针里挑三网家宽探针（排除机房探针），最多 2 个、优先不同运营商。探针会上下线，脚本每次运行实时选，不写死。
-- **回程**：本机 `ping` + `mtr`/`traceroute` 到广州三网锚点（NextTrace 维护，分别落在电信 163、联通 4837、移动 CMNET）。
-- 只读测试：不安装软件、不改配置/防火墙/sysctl/qdisc、不重启服务。
-- 输出里本机 IP 已打码。注意：去程原理上需要把本机完整 IP 发给 Globalping API 才能让探针测它。
+- **去程**：调用 [Globalping](https://globalping.io) 国内探针对本机 IP 做 traceroute。默认 5 个常见地区（北京 / 上海 / 广州 / 武汉 / 重庆），每地区自动从当前在线探针里挑三网家宽探针（排除机房探针），最多 2 个、优先不同运营商。探针会上下线，脚本每次运行实时选，不写死某个探针。
+- **回程**：本机 `ping` + `mtr`/`traceroute` 到三网锚点（NextTrace 维护，分别落在电信 163、联通 4837、移动 CMNET）。默认广州，可选北京 / 上海 / 广州任意组合。
+- 只读测试：不安装软件、不改配置 / 防火墙 / sysctl / qdisc、不重启服务。
+- 输出里本机 IP 已打码，也不打印主机名。注意：去程原理上需要把本机完整 IP 发给 Globalping API 才能让探针测它。
 
 ## 用法
 
@@ -22,20 +22,34 @@ chmod +x route-test.sh
 ./route-test.sh | tee result.txt
 ```
 
-全测约 2–3 分钟，中途别中断。可选参数：
+全测约 2–3 分钟（回程城市选得越多越久），中途别中断。可选参数：
 
 ```bash
-./route-test.sh --ipv6-only    # 只测 IPv6
-./route-test.sh --ipv4-only    # 只测 IPv4
-./route-test.sh --go-only      # 只测去程
-./route-test.sh --return-only  # 只测回程
+./route-test.sh --ipv6-only     # 只测 IPv6
+./route-test.sh --ipv4-only     # 只测 IPv4
+./route-test.sh --go-only       # 只测去程
+./route-test.sh --return-only   # 只测回程
+
+./route-test.sh --regions 北京,上海,成都
+                                # 自定义去程地区 (中英文都行)
+./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
+                                # 自定义去程探针 (城市:ASN, 优先级最高)
+./route-test.sh --return-cities pek,sha,can
+                                # 回程锚点城市: pek北京 sha上海 can广州 (默认 can)
+./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
+                                # NAT / 多 IP 时手动指定去程目标
+./route-test.sh --list-probes   # 看当前国内三网可用探针
+./route-test.sh --dry-run       # 只看将选用的探针, 不发测量
 ```
 
-依赖：`python3`、`ip`（iproute2）、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。
+也可以用环境变量 `ROUTE_TEST_REGIONS` / `ROUTE_TEST_PROBES` / `ROUTE_TEST_RETURN_CITIES`，参数优先。
+
+依赖：`python3`、`ip`（iproute2）、`ping`；`mtr` 或 `traceroute` 有一个即可，没有也能跑（回程只剩 ping）。NAT 机器自动取到的地址不是公网 IP 时去程会跳过并提示，用 `--target4` / `--target6` 指定公网 IP 即可。
 
 ## 判读提醒
 
 - 去程 traceroute 的总延迟是**往返值**，不是单程，不要和回程延迟相加。
 - 锚点 ping 100% 丢包多为 ICMP 过滤，看 mtr 末可见跳的延迟，不要直接判不通。
-- ICMP 丢包（如电信 v4 的 30%）不等于 TCP 丢包，锚点和中间路由器常对 ICMP 限速。
-- 中午测好看不代表晚高峰，建议 21:00 左右再跑一次对比。
+- ICMP 丢包不等于 TCP 丢包，锚点和中间路由器常对 ICMP 限速；要判真实丢包看业务 TCP 表现。
+- 不同时段线路表现差别很大，空闲时段好看不代表晚高峰，建议晚高峰再跑一次对比。
+- 探针是别人家宽带，单次结果有偶然性；同一地区没探针时脚本会跳过并说明，可用 `--list-probes` 看当前有哪些。
