@@ -46,7 +46,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.18.1"
+VERSION="0.18.2"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -764,21 +764,35 @@ if jobs:
         results = list(ex.map(lambda j: measure_one(*j), jobs))
     for (name, target, masked, loc, nat), (row, text) in zip(jobs, results):
         print(text)
-        if row is None or (os.environ.get("QUICK") != "1" and row.get("status") != "finished"
+        if row is None or (os.environ.get("QUICK") != "1"
                            and not row.get("hops") and row.get("tcp_avg") is None):
+            # 同城同网优先, 没有就换其他城市同网 (有些探针只有单栈, 另一栈测不了)
             alt = next((pp for pp in probes
                         if pp["city"] == loc["city"]
                         and pp["carrier"] == carrier_of(loc["asn"])
                         and pp["asn"] != loc["asn"]), None)
+            if alt is None:
+                for fb in ("Guangzhou", "Beijing", "Shanghai", "Wuhan", "Chongqing"):
+                    alt = next((pp for pp in probes
+                                if pp["city"] and pp["city"].lower() == fb.lower()
+                                and pp["carrier"] == carrier_of(loc["asn"])
+                                and not (pp["city"] == loc["city"] and pp["asn"] == loc["asn"])), None)
+                    if alt:
+                        break
             if alt:
-                print(f"\n探针 {loc['city']} AS{loc['asn']} 失败, 换同城同运营商 "
-                      f"AS{alt['asn']} 重试...")
+                print(f"\n探针 {loc['city']} AS{loc['asn']} {name} 无结果, 换 "
+                      f"{alt['city']} AS{alt['asn']} 同运营商重试...")
                 row, text = measure_one(name, target, masked,
                                         {"country": "CN", "city": alt["city"],
                                          "asn": alt["asn"], "limit": 1}, nat)
                 print(text)
         if row:
             rows.append(row)
+for name, target, masked, nat in targets:
+    got = {r.get("carrier") for r in rows if r.get("stack") == name}
+    for want in ("电信", "联通", "移动"):
+        if want not in got:
+            notes.append(f"{name} 去程缺{want}: 探针无结果且补齐重试仍失败")
 with open(os.path.join(os.environ["DATA_DIR"], "go.json"), "w", encoding="utf-8") as f:
     json.dump(rows, f, ensure_ascii=False)
 with open(os.path.join(os.environ["DATA_DIR"], "go-notes.json"), "w", encoding="utf-8") as f:
