@@ -45,7 +45,7 @@
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.13.0"
+VERSION="0.13.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -752,6 +752,9 @@ def label(ip):
     try:
         addr = ipaddress.ip_address(ip)
     except Exception:
+        # mtr 截断的 IPv6 (如 2620:...:f204:) 解析不了, 也要打码不能原样显示
+        if ":" in ip:
+            return ":".join(ip.split(":")[:3]) + ":****"
         return ip
     if addr.is_private or addr.is_loopback or addr.is_link_local:
         return None
@@ -937,7 +940,7 @@ for stack in ("IPv4", "IPv6"):
     rrows = [r for r in ret_rows if r["stack"] == stack]
     if not grows and not rrows:
         continue
-    body = [f"<h2>{stack} 去程</h2>"]
+    body = [f"<h2>{stack} 去程</h2>"] if grows else []
     for r in grows:
         segs = segments(r["hops"])
         total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
