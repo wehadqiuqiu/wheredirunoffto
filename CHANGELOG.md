@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.21.1
+- 输出文件改带日期时间的仓库同名 (wheredirunoffto-YYYYMMDD-HHMMSS.txt/html/json), 不再用 result.txt 这种常见名覆盖已有文件; --no-trace 只删本次运行产生的文件
+
 ## v0.21.0
 - 新增 --no-trace: 跑完删除 result.txt/线路图/JSON, 本机不留文件 (shell 历史与网络记录删不掉)
 
