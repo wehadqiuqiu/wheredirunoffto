@@ -23,13 +23,13 @@
 带线路图链接 (推荐, 手机点开看):
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) --share | tee result.txt
+bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) --share | tee "wheredirunoffto-$(date +%Y%m%d-%H%M%S).txt"
 ```
 
 纯文本版 (不上传任何东西):
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee result.txt
+bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee "wheredirunoffto-$(date +%Y%m%d-%H%M%S).txt"
 ```
 
 或克隆仓库：
@@ -38,7 +38,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/ma
 git clone https://github.com/wehadqiuqiu/wheredirunoffto.git
 cd wheredirunoffto
 chmod +x route-test.sh
-./route-test.sh | tee result.txt
+./route-test.sh | tee "wheredirunoffto-$(date +%Y%m%d-%H%M%S).txt"
 ```
 
 全测约 2–3 分钟（回程城市选得越多越久），中途别中断。可选参数：
@@ -61,9 +61,9 @@ chmod +x route-test.sh
 ./route-test.sh --return-all    # 回程三城全测 (北京+上海+广州)
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # NAT / 多 IP 时手动指定去程目标
-./route-test.sh --html          # 额外生成图形化线路图 route-test.html
+./route-test.sh --html          # 额外生成图形化线路图 wheredirunoffto-日期时间.html
 ./route-test.sh --share         # 线路图上传 temp.sh 生成链接 (手机点开看, 约3天过期)
-./route-test.sh --no-trace      # 跑完删 result.txt/线路图/JSON, 本机不留文件
+./route-test.sh --no-trace      # 跑完删 wheredirunoffto-日期时间.txt/线路图/JSON, 本机不留文件
 ./route-test.sh --json=result.json  # 额外保存结构化结果 JSON
 ./route-test.sh --quick             # 快速模式: 只测 TCP 延迟 + 回程 ping, 不做逐跳
 ./route-test.sh --compare old.json  # 与上次 --json 结果对比延迟变化
@@ -87,7 +87,7 @@ chmod +x route-test.sh
 
 ## 选城市怎么测 (重要)
 
-- 终端运行会先弹菜单: a)北京 b)上海 c)广州 d)武汉 e)重庆 f)其他城市…，**可多选** (如输入 `ac` = 北京+广州)，直接回车默认广州。带 `| tee result.txt` 也会弹 (菜单走 /dev/tty)。不想交互就用 `--city 广州,桂林` 或 `--city ac`。非终端 (管道/定时任务) 不弹菜单，默认五地区。
+- 终端运行会先弹菜单: a)北京 b)上海 c)广州 d)武汉 e)重庆 f)其他城市…，**可多选** (如输入 `ac` = 北京+广州)，直接回车默认广州。带 `| tee "wheredirunoffto-$(date +%Y%m%d-%H%M%S).txt"` 也会弹 (菜单走 /dev/tty)。不想交互就用 `--city 广州,桂林` 或 `--city ac`。非终端 (管道/定时任务) 不弹菜单，默认五地区。
 - **选几座城市就测几套**: 每座城市各自一套完整的三网去程 + 三网回程 (双栈)，不是几座城市凑一套。线路图按城市分页，顶部标签切换；文本摘要也按城市分段。
 - **去程探针**: 每座城市优先用本城三网家宽探针。某城缺哪家运营商，就按距离找**最近城市**的同运营商探针补齐 (不同城市没关系)，备注里写明来源，如「Guilin无联通探针, 以最近的 Nanning 联通 补齐」。选中的城市当前一个探针都没有，也会整套补齐成页，不会跳过。
 - **探针单栈/失败重试**: 有些探针只有 IPv4 或只有 IPv6，另一栈测不了 (Globalping 返回 422 等)。某条无结果时脚本按距离依次换最近的同运营商探针重试 (最多 3 次)，实在补不上会在摘要和线路图顶部备注缺哪条，不会静默少一条。
@@ -96,7 +96,7 @@ chmod +x route-test.sh
 
 ## 会不会留痕
 
-- **机器上基本不留**: 不装软件、不改配置/防火墙/sysctl、不重启服务 (`--bootstrap` 显式开启才装依赖)；临时目录退出自动删除，中断也删。默认只留 tee 写的 `result.txt` 和 `--share/--html` 的 `route-test.html`；加 `--no-trace` 跑完自动删掉这些文件 (含 JSON)，本机不留文件。shell 历史里的命令脚本删不掉 (子进程管不了父 shell)，退出 SSH 前自己执行 `history -c; history -w` 再 `exit`；SSH 登录本身在系统日志 (auth.log/journal) 里有记录，那是系统留的、删它要 root 且不建议。
+- **机器上基本不留**: 不装软件、不改配置/防火墙/sysctl、不重启服务 (`--bootstrap` 显式开启才装依赖)；临时目录退出自动删除，中断也删。默认只留 tee 写的 `wheredirunoffto-日期时间.txt` 和 `--share/--html` 的 `wheredirunoffto-日期时间.html`；加 `--no-trace` 跑完自动删掉这些文件 (含 JSON)，本机不留文件。shell 历史里的命令脚本删不掉 (子进程管不了父 shell)，退出 SSH 前自己执行 `history -c; history -w` 再 `exit`；SSH 登录本身在系统日志 (auth.log/journal) 里有记录，那是系统留的、删它要 root 且不建议。
 - **网络上躲不掉的**: 去程必须把本机完整 IP 发给 Globalping (探针要知道测谁)，它平台上有测量记录；跳点 ASN 查询把跳点 IP 发给 ip-api.com (本机 IP 不发，`--no-asn` 可关)；`--share` 把打码后的线路图上传 temp.sh，链接约 3 天过期、拿到链接的人都能看，不加就不上传。不想让 Globalping 知道 IP，只能 `--return-only` 只测回程。
 - 商家/机房侧只是正常 ping/traceroute 流量，没有额外痕迹。
 
