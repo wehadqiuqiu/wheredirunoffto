@@ -20,6 +20,14 @@
 
 ## 用法
 
+带线路图链接 (推荐, 手机点开看):
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) --share | tee result.txt
+```
+
+纯文本版 (不上传任何东西):
+
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee result.txt
 ```
