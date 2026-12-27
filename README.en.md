@@ -61,9 +61,9 @@ A full run takes about 2–3 minutes (more return cities, longer); don't interru
 ./route-test.sh --return-all    # return test to all three cities (Beijing + Shanghai + Guangzhou)
 ./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
                                 # manually set inbound target (NAT / multi-IP)
-./route-test.sh --html          # also generate graphical route map wheredirunoffto-日期时间.html
+./route-test.sh --html          # also generate graphical route map wheredirunoffto-YYYYMMDD-HHMMSS.html
 ./route-test.sh --share         # upload route map to temp.sh for a link (~3 days)
-./route-test.sh --no-trace      # delete wheredirunoffto-日期时间.txt/map/JSON on exit, leave no files
+./route-test.sh --no-trace      # delete wheredirunoffto-YYYYMMDD-HHMMSS.txt/map/JSON on exit, leave no files
 ./route-test.sh --json=result.json  # also save structured JSON result
 ./route-test.sh --quick             # quick mode: TCP latency + return ping only, no per-hop
 ./route-test.sh --compare old.json  # compare latency against a previous --json result
@@ -89,14 +89,14 @@ Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is en
 
 - On a TTY it prompts first: a) Beijing b) Shanghai c) Guangzhou d) Wuhan e) Chongqing f) more cities… **Multi-select** (e.g. `ac` = Beijing+Guangzhou); Enter defaults to Guangzhou. The prompt works with `| tee "wheredirunoffto-$(date +%Y%m%d-%H%M%S).txt"` too (it talks to /dev/tty). For non-interactive use, pass `--city Guangzhou,Guilin` or `--city ac`. Non-TTY runs (pipes/cron) skip the prompt and default to five regions.
 - **Each selected city gets its own full set**: three-carrier inbound + three-carrier return (dual-stack) per city — cities are not merged into one set. The route map is paged by city with tabs on top; the text summary is grouped by city too.
-- **Inbound probes**: each city prefers its own residential three-carrier probes. If a carrier is missing locally, the **nearest city's** probe of that carrier fills in (a different city is fine) and the note says where it came from, e.g. "Guilin has no Unicom probe, filled from nearest Nanning". A selected city with no probes at all still gets a full page via fills.
+- **Inbound probes**: each city prefers its own residential three-carrier probes. If a carrier is missing locally, the **nearest city's** probe of that carrier fills in (a different city is fine) with the fill note under each route (both on the map and in the text summary), e.g. "(note: Nanning has no Telecom probe, filled from nearest Guilin)". A selected city with no probes at all still gets a full page via fills.
 - **Single-stack probes / retries**: some probes are IPv4-only or IPv6-only and cannot measure the other stack (Globalping returns 422 etc.). When a measurement yields nothing, the script retries with the next-nearest same-carrier probes (up to 3), and anything still missing is noted in the summary and on the map — never silently dropped.
 - **Return anchors are only Beijing/Shanghai/Guangzhou**: NextTrace anchors exist in just those three cities. Each selected city's return path uses the nearest anchor (Guilin/Nanning/Wuhan/Chongqing → Guangzhou, Hangzhou/Nanjing → Shanghai, Tianjin/Jinan → Beijing), labeled as the anchor city. The return path is measured from the machine itself, not approximated by a stand-in probe.
 - **Measurement count and limits**: one city dual-stack = 18 inbound measurements (3 carriers × 2 stacks × traceroute+TCP); more cities take longer. Globalping's anonymous limit is 250 tests/hour, so repeated multi-city runs can hit it — misses are noted; set `GLOBALPING_TOKEN` to raise it to 500, or wait an hour.
 
 ## What traces it leaves
 
-- **On the machine, almost none**: nothing installed, no config/firewall/sysctl changes, no service restarts (deps install only with explicit `--bootstrap`); the temp directory is removed on exit, including interrupts. By default only the `wheredirunoffto-日期时间.txt` from `tee` and the `wheredirunoffto-日期时间.html` from `--share/--html` remain; add `--no-trace` to delete those files (and JSON) on exit, leaving nothing on the machine. The command in shell history is beyond the script's reach (a child process cannot clear its parent shell) — run `history -c; history -w` yourself before `exit`; the SSH login itself is in system logs (auth.log/journal), which need root to touch and should be left alone.
+- **On the machine, almost none**: nothing installed, no config/firewall/sysctl changes, no service restarts (deps install only with explicit `--bootstrap`); the temp directory is removed on exit, including interrupts. By default only the `wheredirunoffto-YYYYMMDD-HHMMSS.txt` from `tee` and the `wheredirunoffto-YYYYMMDD-HHMMSS.html` from `--share/--html` remain; output filenames carry a timestamp and never overwrite existing files; add `--no-trace` to delete only the files this run created (including JSON), leaving existing files untouched. The command in shell history is beyond the script's reach (a child process cannot clear its parent shell) — run `history -c; history -w` yourself before `exit`; the SSH login itself is in system logs (auth.log/journal), which need root to touch and should be left alone.
 - **On the network, unavoidable parts**: inbound must send the machine's full IP to Globalping (probes need a target) and leaves a measurement record there; hop ASN lookup sends hop IPs to ip-api.com (your own IP is not sent; `--no-asn` disables it); `--share` uploads the masked route map to temp.sh for ~3 days, viewable by anyone with the link — omit it to upload nothing. If you don't want Globalping to know the IP, use `--return-only`.
 - On the provider side it's just ordinary ping/traceroute traffic.
 
