@@ -1,0 +1,103 @@
+# wheredirunoffto
+
+[中文](README.md) | English
+
+> 我超，我鸡跑哪了？  
+> where'd it run off to  
+> — quick, grab it!
+
+![IPv4 route map example](example-v4.svg)
+
+![IPv6 route map example](example-v6.svg)
+
+Dual-stack route test for China's three major carriers: run it on your VPS to measure both directions (inbound and return) over IPv4 + IPv6 to China Telecom / China Unicom / China Mobile, with an auto-generated graphical route map.
+
+- **Inbound**: [Globalping](https://globalping.io) probes inside mainland China traceroute to your machine. Five default regions (Beijing / Shanghai / Guangzhou / Wuhan / Chongqing); per region it picks up to 2 residential probes across the three carriers (datacenter probes excluded) from the currently online pool. Probes come and go, so selection happens live on every run — nothing is hardcoded.
+- **Return**: your machine runs `ping` + `mtr`/`traceroute` to carrier anchors maintained by NextTrace (landing on Telecom 163, Unicom 4837, Mobile CMNET). Guangzhou by default; Beijing / Shanghai / Guangzhou in any combination.
+- Read-only by default: installs nothing, changes no config / firewall / sysctl / qdisc, restarts no services (only an explicit `--bootstrap` installs dependencies).
+- `--html` additionally generates a self-contained graphical route map (nodes + links + per-segment latency + total), viewable in any browser and easy to screenshot, with no external resources.
+- Your IP is masked in the output and the hostname is never printed. Note: inbound measurement necessarily sends your full IP to the Globalping API so probes can measure it; hop ASN lookup sends hop IPs to ip-api.com (your own IP is masked and not sent; `--no-asn` disables it).
+
+## Usage
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh) | tee result.txt
+```
+
+Or clone the repo:
+
+```bash
+git clone https://github.com/wehadqiuqiu/wheredirunoffto.git
+cd wheredirunoffto
+chmod +x route-test.sh
+./route-test.sh | tee result.txt
+```
+
+A full run takes about 2–3 minutes (more return cities, longer); don't interrupt it. Options:
+
+```bash
+./route-test.sh                 # auto: dual-stack machines test both, single-stack only what's there
+./route-test.sh --stack dual    # force dual-stack
+./route-test.sh --stack 6       # IPv6 only (same as --ipv6-only)
+./route-test.sh --stack 4       # IPv4 only (same as --ipv4-only)
+./route-test.sh --go-only       # inbound only
+./route-test.sh --return-only   # return only
+
+./route-test.sh --regions Beijing,Shanghai,Chengdu
+                                # custom inbound regions (Chinese or English)
+./route-test.sh --probes Beijing:9808,Shanghai:4837,Chongqing:4134
+                                # custom inbound probes (city:ASN, highest priority)
+./route-test.sh --return-cities pek,sha,can
+                                # return anchor cities: pek Beijing, sha Shanghai, can Guangzhou (default can)
+./route-test.sh --return-all    # return test to all three cities (Beijing + Shanghai + Guangzhou)
+./route-test.sh --target4 203.0.113.10 --target6 2001:db8::1
+                                # manually set inbound target (NAT / multi-IP)
+./route-test.sh --html          # also generate graphical route map route-test.html
+./route-test.sh --json=result.json  # also save structured JSON result
+./route-test.sh --quick             # quick mode: TCP latency + return ping only, no per-hop
+./route-test.sh --compare old.json  # compare latency against a previous --json result
+./route-test.sh --tcp-port 8443     # port for inbound TCP latency (default 443; change if your node isn't on 443)
+./route-test.sh --no-tcp            # skip TCP latency
+./route-test.sh --no-asn            # skip hop ASN lookup (default: ip-api labels backbone/city)
+./route-test.sh --source4 203.0.113.10 --source6 2001:db8::1
+                                    # bind return source address (multi-NIC / multi-IP)
+./route-test.sh --help              # full usage
+./route-test.sh --version           # print version
+./route-test.sh --doctor            # environment check (deps/permissions/outbound/NAT shape)
+./route-test.sh --bootstrap         # install missing core deps via apk/apt (explicit opt-in only)
+./route-test.sh --nat4              # force IPv4 NAT handling (--nat6/--nat likewise)
+./route-test.sh --list-probes   # list currently available carrier probes in China
+./route-test.sh --dry-run       # show which probes would be picked, no measurement
+```
+
+Environment variables `ROUTE_TEST_REGIONS` / `ROUTE_TEST_PROBES` / `ROUTE_TEST_RETURN_CITIES` also work; flags take priority.
+
+Dependencies: `python3` (core), `ip`, `ping`; one of `mtr` or `traceroute` is enough, and it still runs without either (return path falls back to ping only). The script is POSIX sh and runs directly under Alpine/BusyBox ash — no bash needed. For NAT boxes / tiny-memory machines, one command handles deps plus a health check: `wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --bootstrap --doctor` (`--bootstrap` installs python3 etc. via apk/apt only when explicitly given; by default nothing is installed or reconfigured). Or run `--doctor` first: it checks dependencies, ping permission, outbound HTTPS, and whether the machine is public-IP or NAT, and prints the apk/apt install command (the script itself never auto-installs). On Alpine without curl, fetch via wget: `wget -qO- https://raw.githubusercontent.com/wehadqiuqiu/wheredirunoffto/main/route-test.sh | sh -s -- --doctor` (if wget complains about certificates, `apk add ca-certificates curl` first). If a NAT machine's auto-detected address isn't public, inbound is skipped with an explanation; specify the public IP with `--target4` / `--target6`.
+
+## NAT boxes
+
+- Typical shape is IPv4 NAT + IPv6 public: IPv6 measures normally, IPv4 defaults to return-only with inbound skipped (noted in the summary). That's correct — don't mistake the provider gateway's route for the machine's own.
+- To measure IPv4 inbound: `--target4` takes the provider's **public entry IP**, `--tcp-port` takes the **mapped external port** (not the internal port, not the default 443). The script auto-detects NAT and switches to TCP traceroute through the mapped port, labeling results "NAT入口" (NAT entry). Example: `./route-test.sh --target4 <provider-entry-IP> --tcp-port <mapped-external-port> --html`.
+- If the local address looks public but ports are shared (1:1 mapping style), force NAT handling with `--nat4` / `--nat6` / `--nat`.
+- Without a mapped port, don't measure inbound: ICMP only reaches the provider gateway. The return path is unaffected by NAT and measures as usual; if the container lacks ping permission, the script says so explicitly — that's a permission issue, not a route issue.
+
+## Output
+
+- The text ends with a **summary table**: direction / city / carrier / route quality (premium CMIN2, CN2 GIA, 9929 / good CN2 GT / plain 163, 4837, CMI / suspected HE detour) / latency / loss per route — screenshot just that part to share. Quality is judged from the hop ASN sequence, for reference only.
+- Inbound runs in parallel; five regions dual-stack takes about 1–2 minutes. TCP latency is the median of 5 packets, with jitter reported.
+- Return path adds a large-packet ping set (1472B/1452B) besides the small-packet one; large packets failing or spiking usually means MTU/QoS issues.
+- A failed probe automatically retries once with another probe in the same city and carrier; hops are labeled with cities (e.g. Tokyo·NTT, Los Angeles·HE), so detours are obvious at a glance.
+- Globalping anonymous limit is 250 tests/hour; set `GLOBALPING_TOKEN` to raise it to 500 (sent only as a request header, never printed).
+
+## Reading the results
+
+- Inbound traceroute totals are **round-trip** values, not one-way; don't add them to return latency.
+- Anchors showing 100% ping loss usually means ICMP filtering — look at the last visible mtr hop instead of declaring it down.
+- ICMP loss is not TCP loss; anchors and transit routers commonly rate-limit ICMP. Judge real loss by actual TCP traffic.
+- Routes vary a lot by time of day; a pretty off-peak result doesn't guarantee peak-hour performance. Run it again at peak and compare.
+- Probes are other people's home broadband, so single runs have variance; regions without probes are skipped with a note — check `--list-probes` for what's currently available.
+
+## Development
+
+- Offline smoke test: `sh tests/smoke.sh` (stubs ip/ping/mtr, no real measurement).
+- Version history in [CHANGELOG.md](CHANGELOG.md); MIT license.
