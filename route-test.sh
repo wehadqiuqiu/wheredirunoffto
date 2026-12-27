@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # 双栈三网去回程测试
 # 去程: Globalping 国内探针 对本机 IPv4 / IPv6 做 traceroute
 #       默认 5 个常见地区: 北京 / 上海 / 广州 / 武汉 / 重庆
@@ -37,11 +37,12 @@
 #   ./route-test.sh --list-probes      # 列出当前国内三网可用探针
 #   ./route-test.sh --dry-run          # 只打印将选用的探针, 不发测量
 #   ./route-test.sh --version          # 打印版本
+#   ./route-test.sh --doctor           # 只做环境体检 (依赖/权限/出站/NAT 形态), 不发测量
 # 环境变量: ROUTE_TEST_REGIONS / ROUTE_TEST_PROBES / ROUTE_TEST_RETURN_CITIES (参数优先)
 # 保存结果: ./route-test.sh | tee result.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.3.0"
+VERSION="0.4.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -64,6 +65,7 @@ QUICK=0
 COMPARE_FILE=""
 NAT4=0
 NAT6=0
+DOCTOR=0
 DATA_DIR="$(mktemp -d)"
 trap 'rm -rf "$DATA_DIR"' EXIT
 while [ $# -gt 0 ]; do
@@ -99,6 +101,7 @@ while [ $# -gt 0 ]; do
     --nat) NAT4=1; NAT6=1 ;;
     --nat4) NAT4=1 ;;
     --nat6) NAT6=1 ;;
+    --doctor) DOCTOR=1 ;;
     --quick) QUICK=1 ;;
     --compare) shift; [ $# -gt 0 ] || { echo "--compare 缺值" >&2; exit 1; }; COMPARE_FILE="$1" ;;
     --compare=*) COMPARE_FILE="${1#--compare=}" ;;
@@ -110,6 +113,52 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+
+if [ "$DOCTOR" = 1 ]; then
+echo "=== route-test doctor v$VERSION ==="
+if [ -r /etc/os-release ]; then grep -E '^(PRETTY_NAME|NAME)=' /etc/os-release | head -n 1; fi
+if [ -r /proc/meminfo ]; then grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; fi
+for cmd in python3 ip ping ping6 mtr traceroute curl wget; do
+  if command -v "$cmd" >/dev/null 2>&1; then echo "有 $cmd"; else echo "缺 $cmd"; fi
+done
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "核心依赖 python3 缺失, 脚本跑不起来。"
+  if command -v apk >/dev/null 2>&1; then echo "Alpine 安装: apk add python3 iproute2 iputils curl ca-certificates"
+  elif command -v apt-get >/dev/null 2>&1; then echo "Debian/Ubuntu 安装: apt-get update && apt-get install -y python3 iproute2 iputils-ping curl ca-certificates"
+  fi
+  exit 1
+fi
+python3 - <<'PY'
+import ipaddress, json, re, subprocess, sys, urllib.request
+print("python", sys.version.split()[0])
+for fam, dst in (("-4", "1.1.1.1"), ("-6", "2606:4700:4700::1111")):
+    try:
+        out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True, stderr=subprocess.STDOUT)
+        m = re.search(r"src (\S+)", out)
+        ip = m.group(1) if m else "?"
+        kind = "公网" if ipaddress.ip_address(ip).is_global else "私网/NAT"
+        print(f"IPv{fam[1]} 本机源地址 {ip} ({kind})")
+    except Exception as e:
+        print(f"IPv{fam[1]} 取不到源地址 (无此栈或缺 ip 命令): {e}")
+try:
+    r = subprocess.run(["ping", "-c", "1", "-W", "1", "127.0.0.1"], capture_output=True, text=True, timeout=5)
+    tail = (r.stdout + r.stderr).strip().splitlines()
+    print("ping 权限:", "可用" if r.returncode == 0 else "不可用/被限 " + (tail[-1][:80] if tail else ""))
+except Exception as e:
+    print("ping 权限: 测不了", e)
+try:
+    req = urllib.request.Request("https://api.globalping.io/v1/probes", headers={"User-Agent": "route-test-doctor"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        probes = json.load(resp)
+    print(f"出站 HTTPS 到 Globalping: 通 (在线探针 {len(probes)} 个)")
+except Exception as e:
+    print("出站 HTTPS 到 Globalping: 不通", e)
+print("结论: python3 在 + 出站通 = 能跑; 缺 mtr/traceroute 只影响回程逐跳, 缺 ping 权限只影响回程 ping。")
+print("NAT 鸡测去程还需商家映射的 TCP 外部端口 (--target4 入口IP --tcp-port 外部端口)。")
+PY
+exit 0
+fi
 
 case "$TCP_PORT" in
   ''|*[!0-9]*) echo "--tcp-port 只接受 0-65535 的数字, 收到: $TCP_PORT" >&2; exit 1 ;;
@@ -260,8 +309,20 @@ if os.environ.get("DRY_RUN") == "1":
     raise SystemExit(0)
 
 def src(fam, dst):
-    out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True)
-    return re.search(r"src (\S+)", out).group(1)
+    try:
+        out = subprocess.check_output(["ip", fam, "route", "get", dst], text=True,
+                                      stderr=subprocess.DEVNULL)
+        m = re.search(r"src (\S+)", out)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    out = subprocess.check_output(["ip", fam, "addr", "show", "scope", "global"],
+                                  text=True, stderr=subprocess.DEVNULL)
+    m = re.search(r"inet6? (\S+?)/", out)
+    if not m:
+        raise ValueError("ip addr 里没有 global 地址")
+    return m.group(1)
 
 def mask(ip):
     addr = ipaddress.ip_address(ip)
@@ -395,7 +456,14 @@ jobs = [(name, target, masked, loc, nat) for name, target, masked, nat in target
 rows = []
 if jobs:
     print(f"\n去程共 {len(jobs)} 条, 并行测量中 (探针多时约 1-2 分钟)...")
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    workers = 8
+    try:
+        mem_kb = int(re.search(r"MemAvailable:\s+(\d+)", open("/proc/meminfo").read()).group(1))
+        if mem_kb < 262144:
+            workers = 4
+    except Exception:
+        pass
+    with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as ex:
         results = list(ex.map(lambda j: measure_one(*j), jobs))
     for (name, target, masked, loc, nat), (row, text) in zip(jobs, results):
         print(text)
