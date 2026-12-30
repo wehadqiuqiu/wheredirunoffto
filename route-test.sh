@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.23.1"
+VERSION="0.24.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -76,6 +76,7 @@ NAT4=0
 NAT6=0
 DOCTOR=0
 BOOTSTRAP=0
+EXPLICIT_SEL=0
 DATA_DIR="$(mktemp -d)" || { echo "mktemp 失败, 无法创建临时目录" >&2; exit 1; }
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || { echo "临时目录不可用" >&2; exit 1; }
 mask_stream() {
@@ -107,25 +108,25 @@ while [ $# -gt 0 ]; do
     --stack=*) STACK_MODE="${1#--stack=}" ;;
     --go-only) DO_RETURN=0 ;;
     --return-only) DO_GO=0 ;;
-    --city) shift; [ $# -gt 0 ] || { echo "--city 缺值 (北京/上海/广州/武汉/重庆/all)" >&2; exit 1; }; CITY="$1" ;;
+    --city) shift; [ $# -gt 0 ] || { echo "--city 缺值 (如 广州 或 ac 多选)" >&2; exit 1; }; CITY="$1" ;;
     --city=*) CITY="${1#--city=}" ;;
-    --regions) shift; [ $# -gt 0 ] || { echo "--regions 缺值" >&2; exit 1; }; REGIONS="$1" ;;
-    --regions=*) REGIONS="${1#--regions=}" ;;
-    --probes) shift; [ $# -gt 0 ] || { echo "--probes 缺值" >&2; exit 1; }; PROBES="$1" ;;
-    --probes=*) PROBES="${1#--probes=}" ;;
-    --return-cities) shift; [ $# -gt 0 ] || { echo "--return-cities 缺值" >&2; exit 1; }; RETURN_CITIES="$1" ;;
-    --return-cities=*) RETURN_CITIES="${1#--return-cities=}" ;;
-    --return-all) RETURN_CITIES="pek,sha,can" ;;
+    --regions) shift; [ $# -gt 0 ] || { echo "--regions 缺值" >&2; exit 1; }; REGIONS="$1"; EXPLICIT_SEL=1 ;;
+    --regions=*) REGIONS="${1#--regions=}"; EXPLICIT_SEL=1 ;;
+    --probes) shift; [ $# -gt 0 ] || { echo "--probes 缺值" >&2; exit 1; }; PROBES="$1"; EXPLICIT_SEL=1 ;;
+    --probes=*) PROBES="${1#--probes=}"; EXPLICIT_SEL=1 ;;
+    --return-cities) shift; [ $# -gt 0 ] || { echo "--return-cities 缺值" >&2; exit 1; }; RETURN_CITIES="$1"; EXPLICIT_SEL=1 ;;
+    --return-cities=*) RETURN_CITIES="${1#--return-cities=}"; EXPLICIT_SEL=1 ;;
+    --return-all) RETURN_CITIES="pek,sha,can"; EXPLICIT_SEL=1 ;;
     --target4) shift; [ $# -gt 0 ] || { echo "--target4 缺值" >&2; exit 1; }; TARGET4="$1" ;;
-    --target4=*) TARGET4="${1#--target4=}" ;;
+    --target4=*) TARGET4="${1#--target4=}"; [ -n "$TARGET4" ] || { echo "--target4= 不能是空的" >&2; exit 1; } ;;
     --target6) shift; [ $# -gt 0 ] || { echo "--target6 缺值" >&2; exit 1; }; TARGET6="$1" ;;
-    --target6=*) TARGET6="${1#--target6=}" ;;
+    --target6=*) TARGET6="${1#--target6=}"; [ -n "$TARGET6" ] || { echo "--target6= 不能是空的" >&2; exit 1; } ;;
     --html) HTML_FILE="wheredirunoffto-$RUN_TS.html" ;;
-    --html=*) HTML_FILE="${1#--html=}" ;;
+    --html=*) HTML_FILE="${1#--html=}"; [ -n "$HTML_FILE" ] || { echo "--html= 不能是空的" >&2; exit 1; } ;;
     --no-trace) NO_TRACE=1 ;;
     --share) SHARE=1; [ -n "$HTML_FILE" ] || HTML_FILE="wheredirunoffto-$RUN_TS.html" ;;
     --json) JSON_FILE="wheredirunoffto-$RUN_TS.json" ;;
-    --json=*) JSON_FILE="${1#--json=}" ;;
+    --json=*) JSON_FILE="${1#--json=}"; [ -n "$JSON_FILE" ] || { echo "--json= 不能是空的" >&2; exit 1; } ;;
     --tcp-port) shift; [ $# -gt 0 ] || { echo "--tcp-port 缺值" >&2; exit 1; }; TCP_PORT="$1" ;;
     --tcp-port=*) TCP_PORT="${1#--tcp-port=}" ;;
     --no-tcp) TCP_PORT=0 ;;
@@ -160,7 +161,7 @@ done
 touch "$DATA_DIR/marker"
 
 # 交互选城市 (可多选): 去程用所选城市三网探针, 回程锚点就近京/沪/穗
-if [ -z "$CITY" ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && (exec 9<>/dev/tty) 2>/dev/null; then
+if [ -z "$CITY" ] && [ "$EXPLICIT_SEL" = 0 ] && [ "$LIST_PROBES" = 0 ] && [ "$DOCTOR" = 0 ] && (exec 9<>/dev/tty) 2>/dev/null; then
   echo "选择测试城市 (可多选, 如 ac = 北京+广州):" >/dev/tty
   echo "  a) 北京   b) 上海   c) 广州   d) 武汉   e) 重庆   f) 其他城市…" >/dev/tty
   printf "输入字母回车 (直接回车 = c 广州): " >/dev/tty
@@ -351,7 +352,7 @@ case "$STACK_MODE" in
     STACKS=""
     if command -v ip >/dev/null 2>&1; then
       if ip -4 route get 1.1.1.1 >/dev/null 2>&1 || ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then STACKS="$STACKS 4"; fi
-      if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || ip -6 addr show scope global 2>/dev/null | grep -q 'inet6 '; then STACKS="$STACKS 6"; fi
+      if ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 && ip -6 addr show scope global 2>/dev/null | grep -E 'inet6 [23]' >/dev/null; then STACKS="$STACKS 6"; fi
       STACKS="${STACKS# }"
     fi
     [ -n "$STACKS" ] || STACKS="4 6"
@@ -581,10 +582,16 @@ def src(fam, dst):
         pass
     out = subprocess.check_output(["ip", fam, "addr", "show", "scope", "global"],
                                   text=True, stderr=subprocess.DEVNULL)
-    m = re.search(r"inet6? (\S+?)/", out)
-    if not m:
+    cands = re.findall(r"inet6? (\S+?)/", out)
+    for c in cands:  # 优先公网 (ULA/私网排后面, NAT 场景仍能取到)
+        try:
+            if ipaddress.ip_address(c).is_global:
+                return c
+        except Exception:
+            pass
+    if not cands:
         raise ValueError("ip addr 里没有 global 地址")
-    return m.group(1)
+    return cands[0]
 
 def mask(ip):
     addr = ipaddress.ip_address(ip)
@@ -822,8 +829,13 @@ if jobs:
             workers = 4
     except Exception:
         pass
+    def safe_measure(j):
+        try:
+            return measure_one(*j)
+        except Exception as e:
+            return None, f"\n=== 去程 {j[0]} {j[3]['city']} AS{j[3]['asn']} 测量异常, 跳过: {e} ==="
     with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as ex:
-        results = list(ex.map(lambda j: measure_one(*j), jobs))
+        results = list(ex.map(safe_measure, jobs))
     for (name, target, masked, loc, nat), (row, text) in zip(jobs, results):
         print(text)
         _tried = {(loc["city"], loc["asn"])}
@@ -867,14 +879,14 @@ echo
 echo "=== 回程 本机 -> 三网锚点 (城市: $RETURN_CITIES) ==="
 _seen_cities=" "
 for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
-  case "$_seen_cities" in *" $city "*) continue ;; esac
-  _seen_cities="$_seen_cities$city "
   case "$city" in
     pek|北京) city=pek; cityname=北京 ;;
     sha|上海) city=sha; cityname=上海 ;;
     can|广州) city=can; cityname=广州 ;;
     *) echo "未知回程城市: $city (可选 pek/sha/can), 跳过"; continue ;;
   esac
+  case "$_seen_cities" in *" $city "*) continue ;; esac
+  _seen_cities="$_seen_cities$city "
   for spec in "4 电信 4134" "4 联通 4837" "4 移动 9808" \
               "6 电信 4134" "6 联通 4837" "6 移动 9808"; do
     set -- $spec
@@ -950,10 +962,13 @@ ASN_NAMES = {4134: "CT-163", 4809: "CN2", 4837: "CU-4837", 9929: "CU-9929",
              2518: "BIGLOBE", 10026: "Pacnet", 7474: "Optus", 1221: "Telstra",
              38008: "BBIX", 38895: "JPIX"}
 
-def lookup_asns(rows_list):
+def lookup_asns(go_list, ret_list):
     ips = []
-    for r in rows_list:
-        for h in r.get("hops", []):
+    tagged = [(r, -3) for r in go_list] + [(r, 3) for r in ret_list]
+    for r, _skip in tagged:
+        _hops = r.get("hops", [])
+        _hops = _hops[:-3] if _skip == -3 else _hops[3:]  # 靠近本机的跳点不发给 ip-api
+        for h in _hops:
             ip = h.get("ip")
             if not ip:
                 continue
@@ -966,32 +981,34 @@ def lookup_asns(rows_list):
     out = {}
     if not ips or os.environ.get("LOOKUP_ASN") == "0":
         return out
-    try:
-        items = []
-        for i in range(0, len(ips), 100):
+    items = []
+    for i in range(0, len(ips), 100):
+        try:
             body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
                                for ip in ips[i:i + 100]]).encode()
             req = urllib.request.Request("http://ip-api.com/batch", data=body,
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=20) as resp:
                 items.extend(json.load(resp))
-        if True:
-            for item in items:
-                m = re.match(r"AS(\d+)", item.get("as", ""))
-                if m:
-                    asn = int(m.group(1))
-                    name = ASN_NAMES.get(asn)
-                    if not name:
-                        org = re.sub(r"[^A-Za-z0-9 ]", "", item.get("org", "")).strip()
-                        name = " ".join(org.split()[:2]) or f"AS{asn}"
-                    # 不拼城市: ip-api 地理库对广播/任播段常标错城市 (东京跳标洛杉矶), 只留组织名
-                    out[item["query"]] = name
+        except Exception:
+            continue  # 一批失败不丢其他批次
+    try:
+        for item in items:
+            m = re.match(r"AS(\d+)", item.get("as", ""))
+            if m:
+                asn = int(m.group(1))
+                name = ASN_NAMES.get(asn)
+                if not name:
+                    org = re.sub(r"[^A-Za-z0-9 ]", "", item.get("org", "")).strip()
+                    name = " ".join(org.split()[:2]) or f"AS{asn}"
+                # 不拼城市: ip-api 地理库对广播/任播段常标错城市 (东京跳标洛杉矶), 只留组织名
+                out[item["query"]] = name
     except Exception:
         pass
     return out
 
 def label(ip):
-    if not ip:
+    if not ip or "*" in ip:
         return None
     try:
         addr = ipaddress.ip_address(ip)
@@ -1072,11 +1089,11 @@ if os.path.exists(idx):
                          "asn": int(asn), "hops": hops,
                          "ping_avg": avg, "ping_loss": loss})
 
-ASN_MAP = lookup_asns(go_rows + ret_rows)
+ASN_MAP = lookup_asns(go_rows, ret_rows)
 def quality(segs, total_ms):
     names = [n for n, _ in segs]
     def has(key):
-        return any(key in n for n in names)
+        return any(n == key or n.startswith(key + " ") for n in names)
     if has("CMIN2"):
         return "精品 CMIN2"
     if has("CN2") and not has("CT-163"):
@@ -1176,8 +1193,8 @@ if compare:
             out = {}
             for r in rows_list:
                 segs = segments(r.get("hops", []))
-                total = (r.get("ping_avg") if not is_go else None) or (segs[-1][1] if segs else None)
-                key = (r["stack"], "去程" if is_go else "回程",
+                total = r.get("ping_avg") if (not is_go and r.get("ping_avg") is not None) else (segs[-1][1] if segs else None)
+                key = (r["stack"], "去程" if is_go else "回程", r.get("group", ""),
                        r.get("city", ""), r.get("carrier", ""))
                 out[key] = total
             return out
@@ -1226,7 +1243,7 @@ for gi, g in enumerate(groups):
         body = [f"<h2>{stack} 去程</h2>"] if grows else []
         for r in grows:
             segs = segments(r["hops"])
-            total = f'{segs[-1][1]:.0f}ms' if segs else "无数据"
+            total = f'{segs[-1][1]:.0f}ms' if segs else (f'TCP {r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None else "无数据")
             note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, segs[-1][1] if segs else None)
             if g and r["city"].lower() != g.lower():
                 note += f' · (注: {g}无{r["carrier"]}探针, 以最近的 {r["city"]} {r["carrier"]} 补齐)' 
