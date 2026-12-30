@@ -130,3 +130,9 @@ chmod +x route-test.sh
 
 - 离线冒烟测试：`sh tests/smoke.sh`（stub ip/ping/mtr，不发真实测量）。
 - 版本变化见 [CHANGELOG.md](CHANGELOG.md)，许可证 MIT。
+
+## 实测环境
+
+- 真机跑通: Debian 13、Ubuntu 24.04 (双栈 VPS, 含 mawk)
+- 模拟验证: Alpine ash/BusyBox、NAT 小鸡 (私网单栈)、纯 IPv6、极小内存 (113MB)
+- 未实测: 纯 IPv6 真机、shlii-IT 等具体 NAT 机型, 欢迎回报
