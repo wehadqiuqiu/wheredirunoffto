@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.23.1
+- imds_hint 每协议栈循环开头置空, 不串到 IPv6 提示
+
 ## v0.23.0
 - 云元数据取公网 IPv4 支持 IMDSv2 (PUT token 后带头请求), 拿不到 token 回退 IMDSv1; IMDS 不可用时在跳过提示里明说
 
