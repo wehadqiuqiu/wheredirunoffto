@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.22.2"
+VERSION="0.22.3"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -83,7 +83,7 @@ mask_stream() {
 }
 mask_first_hops() {
   # 回程前 3 跳靠近本机: 终端输出打码 (存档文件保留原值供判定)
-  awk '/^[ ]*[123][.| ]/ { gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "*.*.*.*"); gsub(/[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,}/, "****") } { print }'
+  awk '/^[ ]*[123][.| ]/ { gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "*.*.*.*"); gsub(/[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:]*/, "****") } { print }'
 }
 cleanup() {
   if [ "$NO_TRACE" = "1" ]; then
