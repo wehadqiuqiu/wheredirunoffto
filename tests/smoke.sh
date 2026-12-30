@@ -37,5 +37,38 @@ PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --quick --compare "$TMP/out
 if sh route-test.sh --go-only --return-only 2>/dev/null; then echo "FAIL: 冲突参数应报错"; exit 1; fi
 PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --return-all --quick --json="$TMP/all.json" > /dev/null
 grep -q '北京' "$TMP/all.json" && grep -q '上海' "$TMP/all.json" && grep -q '广州' "$TMP/all.json"
+# 去程离线测试: stub curl 冒充 Globalping (探针列表/创建/轮询), 不发真实测量
+mkdir "$TMP/gobin"
+cat > "$TMP/gobin/ip" <<'EOF'
+#!/bin/sh
+case "$*" in
+*"-6"*) exit 1 ;;
+*"route get"*) echo "1.1.1.1 via 45.192.1.1 dev eth0 src 45.192.1.2" ;;
+*"addr show"*) echo "    inet 45.192.1.2/24 scope global eth0" ;;
+esac
+EOF
+cat > "$TMP/gobin/curl" <<'EOF'
+#!/bin/sh
+url=""
+for a in "$@"; do case "$a" in http*) url="$a" ;; esac; done
+case "$url" in
+*/v1/probes)
+  echo '[{"location":{"country":"CN","city":"Guangzhou","asn":9808,"network":"CM","latitude":23.1,"longitude":113.3},"tags":[]},{"location":{"country":"CN","city":"Guangzhou","asn":4134,"network":"CT","latitude":23.1,"longitude":113.3},"tags":[]},{"location":{"country":"CN","city":"Guangzhou","asn":4837,"network":"CU","latitude":23.1,"longitude":113.3},"tags":[]}]' ;;
+*/v1/measurements)
+  body=$(cat)
+  case "$body" in *'"type": "ping"'*) printf '{"id":"tcp1"}\n200' ;; *) printf '{"id":"tr1"}\n200' ;; esac ;;
+*/v1/measurements/tcp1)
+  printf '{"status":"finished","results":[{"probe":{"city":"Guangzhou","asn":9808,"network":"CM"},"result":{"status":"finished","stats":{"avg":66,"loss":0},"timings":[{"rtt":66}]}}]}\n200' ;;
+*/v1/measurements/*)
+  printf '{"status":"finished","results":[{"probe":{"city":"Guangzhou","asn":9808,"network":"CM"},"result":{"status":"finished","rawOutput":"1 59.43.1.1 90ms\\n2 2.1.192.45.example 180ms","hops":[{"resolvedAddress":"59.43.1.1","timings":[{"rtt":90}]},{"resolvedAddress":"45.192.1.2","timings":[{"rtt":180}]}]}}]}\n200' ;;
+esac
+EOF
+chmod +x "$TMP/gobin/"*
+PATH="$TMP/gobin:$PATH" sh route-test.sh --go-only --city 广州 --json="$TMP/go.json" > "$TMP/golog.txt"
+grep -q "180ms" "$TMP/golog.txt"
+grep -q "精品 CN2 GIA" "$TMP/golog.txt"
+if grep -q "45.192.1.2" "$TMP/golog.txt"; then echo "FAIL: 去程本机 IP 泄漏"; exit 1; fi
+if grep -q "2.1.192.45" "$TMP/golog.txt"; then echo "FAIL: 倒序反向域名泄漏"; exit 1; fi
+grep -q '"go"' "$TMP/go.json"
 python3 tests/regression.py
 echo "smoke ok"
