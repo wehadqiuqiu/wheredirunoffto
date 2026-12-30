@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.22.0"
+VERSION="0.22.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -746,15 +746,22 @@ def measure_one(name, target, masked, loc, nat=False):
             hops.append({"ip": masked if hip == target or not _global else hip,
                          "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
         raw = res.get("rawOutput") or str(res)
-        for variant in {target, target.replace(".", "-"), target.replace(".", "_"),
-                        target.replace(":", "-")}:
+        def variants(ip):
+            vs = {ip, ip.replace(".", "-"), ip.replace(".", "_"), ip.replace(":", "-")}
+            parts = ip.split(".")
+            if len(parts) == 4:  # 倒序反向域名写法
+                rev = ".".join(reversed(parts))
+                vs |= {rev, rev.replace(".", "-"), rev.replace(".", "_")}
+            return vs
+        for variant in variants(target):
             raw = raw.replace(variant, masked)
-        for h in res.get("hops", [])[-3:]:  # 本机附近末几跳打码
+        for h in res.get("hops", [])[-3:]:  # 本机附近末几跳打码 (含域名变体)
             hip = h.get("resolvedAddress")
             if hip and hip != target:
                 try:
                     if ipaddress.ip_address(hip).is_global:
-                        raw = raw.replace(hip, masked)
+                        for variant in variants(hip):
+                            raw = raw.replace(variant, "*.*.*.*")
                 except Exception:
                     pass
         out.append(raw)
@@ -1092,6 +1099,13 @@ result = {"schema": 1, "version": os.environ.get("VERSION", ""),
           "generated_at": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
           "notes": notes, "go": go_rows, "return": ret_rows}
 if os.environ.get("JSON_FILE"):
+    import copy as _copy
+    _go = _copy.deepcopy(go_rows)
+    for _r in _go:  # JSON 里末三跳同步打码, 内部判定仍用原值
+        for _h in _r.get("hops", [])[-3:]:
+            if _h.get("ip") and "*" not in _h["ip"]:
+                _h["ip"] = "*.*.*.*"
+    result["go"] = _go
     try:
         with open(os.environ["JSON_FILE"], "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
