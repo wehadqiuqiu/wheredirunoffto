@@ -130,3 +130,9 @@ If not a single measurement produced data, the script exits with code 3 (handy f
 
 - Offline smoke test: `sh tests/smoke.sh` (stubs ip/ping/mtr, no real measurement).
 - Version history in [CHANGELOG.md](CHANGELOG.md); MIT license.
+
+## Tested environments
+
+- Real machines: Debian 13, Ubuntu 24.04 (dual-stack VPS, incl. mawk)
+- Simulated: Alpine ash/BusyBox, small NAT boxes (private single-stack), IPv6-only, tiny memory (113MB)
+- Not yet on real hardware: IPv6-only machines and specific NAT models; reports welcome
