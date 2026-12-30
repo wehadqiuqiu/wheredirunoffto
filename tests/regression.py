@@ -29,10 +29,13 @@ assert segments([{"ip": "*.*.*.*", "rtt": 180}]) == []
 # 回程前三跳打码: 抽 awk 程序实跑 (mawk 优先, 它对区间量词会 panic)
 m = re.search(r"mask_first_hops\(\) \{\n.*?awk '([^']+)'", src, re.S)
 assert m, "找不到 mask_first_hops"
-awk = shutil.which("mawk") or shutil.which("awk")
 sample = "  1.|-- 45.192.1.2  0.0%\n  2.|-- 2602:f3f2:c2::1  1.0\n  4.|-- 59.43.1.1  3.0\n"
-out = subprocess.run([awk, m.group(1)], input=sample, capture_output=True, text=True)
-assert out.returncode == 0, out.stderr
-assert "45.192" not in out.stdout and "2602" not in out.stdout, out.stdout
-assert "59.43.1.1" in out.stdout, out.stdout
+mawk = shutil.which("mawk")
+if not mawk:
+    print("skip: 无 mawk, 回程打码的 mawk 回归未跑 (装 mawk 后再测)")
+else:
+    out = subprocess.run([mawk, m.group(1)], input=sample, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert "45.192" not in out.stdout and "2602" not in out.stdout, out.stdout
+    assert "59.43.1.1" in out.stdout, out.stdout
 print("regression ok")
