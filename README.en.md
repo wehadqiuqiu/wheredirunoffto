@@ -16,7 +16,7 @@ Dual-stack route test for China's three major carriers: run it on your VPS to me
 - **Return**: your machine runs `ping` + `mtr`/`traceroute` to carrier anchors maintained by NextTrace (landing on Telecom 163, Unicom 4837, Mobile CMNET). Guangzhou by default; Beijing / Shanghai / Guangzhou in any combination.
 - Read-only by default: installs nothing, changes no config / firewall / sysctl / qdisc, restarts no services (only an explicit `--bootstrap` installs dependencies).
 - `--html` additionally generates a self-contained graphical route map (nodes + links + per-segment latency + total), viewable in any browser and easy to screenshot, with no external resources; add `--share` to upload it to temp.sh for a link (expires in ~3 days, handy on a phone; nothing is uploaded by default).
-- Your IP and private hop addresses are masked in all output (text/JSON/HTML/doctor), and the hostname is never printed. Note: inbound measurement necessarily sends your full IP to the Globalping API so probes can measure it; hop ASN lookup sends public hop IPs to ip-api.com over plaintext HTTP (your own IP is not sent; `--no-asn` disables it, leaving only the built-in prefix table).
+- Your IP and private hop addresses are masked in all output (text/JSON/HTML/doctor), and your hostname is never printed (reverse-DNS names of intermediate hops may appear in raw inbound output; your address and nearby hops are masked). Note: inbound measurement necessarily sends your full IP to the Globalping API so probes can measure it; hop ASN lookup sends public hop IPs to ip-api.com over plaintext HTTP (your own IP is not sent; `--no-asn` disables it, leaving only the built-in prefix table).
 
 ## Usage
 
