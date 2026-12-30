@@ -16,7 +16,7 @@
 - **回程**：本机 `ping` + `mtr`/`traceroute` 到三网锚点（NextTrace 维护，分别落在电信 163、联通 4837、移动 CMNET）。默认广州，可选北京 / 上海 / 广州任意组合。
 - 默认只读测试：不安装软件、不改配置 / 防火墙 / sysctl / qdisc、不重启服务（只有显式加 `--bootstrap` 才装依赖）。
 - 加 `--html` 会额外生成自包含的图形化线路图（节点 + 连线 + 段间延迟 + 总延迟），浏览器打开即可看、截图分享；加 `--share` 会上传到 temp.sh 生成链接（约 3 天过期，手机点开看；默认不上传），不依赖任何外部资源。
-- 输出里本机 IP 与私网跳点已打码（文本/JSON/HTML/doctor 都一样），也不打印主机名。注意：去程原理上需要把本机完整 IP 发给 Globalping API 才能让探针测它；跳点 ASN 查询会把跳点 IP 发给 ip-api.com（本机 IP 已打码不发，`--no-asn` 可关）。
+- 输出里本机 IP 与私网跳点已打码（文本/JSON/HTML/doctor 都一样），也不打印主机名。注意：去程原理上需要把本机完整 IP 发给 Globalping API 才能让探针测它；跳点 ASN 查询会把公网跳点 IP 经明文 HTTP 发给 ip-api.com（本机 IP 不发，`--no-asn` 可关，关了只靠内置网段表标骨干名）。
 
 ## 用法
 
@@ -97,7 +97,7 @@ chmod +x route-test.sh
 ## 会不会留痕
 
 - **机器上基本不留**: 不装软件、不改配置/防火墙/sysctl、不重启服务 (`--bootstrap` 显式开启才装依赖)；临时目录退出自动删除，中断也删。默认只留 tee 写的 `wheredirunoffto-日期时间.txt` 和 `--share/--html` 的 `wheredirunoffto-日期时间.html`；输出文件名都带日期时间，不覆盖已有文件；加 `--no-trace` 跑完只删本次运行产生的文件 (含 JSON)，已有文件不动。shell 历史里的命令脚本删不掉 (子进程管不了父 shell)，退出 SSH 前自己执行 `history -c; history -w` 再 `exit`；SSH 登录本身在系统日志 (auth.log/journal) 里有记录，那是系统留的、删它要 root 且不建议。
-- **网络上躲不掉的**: 去程必须把本机完整 IP 发给 Globalping (探针要知道测谁)，它平台上有测量记录；跳点 ASN 查询把跳点 IP 发给 ip-api.com (本机 IP 不发，`--no-asn` 可关)；`--share` 把打码后的线路图上传 temp.sh，链接约 3 天过期、拿到链接的人都能看，不加就不上传。不想让 Globalping 知道 IP，只能 `--return-only` 只测回程。
+- **网络上躲不掉的**: 去程必须把本机完整 IP 发给 Globalping (探针要知道测谁)，它平台上有测量记录；跳点 ASN 查询把公网跳点 IP 经明文 HTTP 发给 ip-api.com (本机 IP 不发，`--no-asn` 可关)；`--share` 把打码后的线路图上传 temp.sh，链接约 3 天过期、拿到链接的人都能看，不加就不上传。不想让 Globalping 知道 IP，只能 `--return-only` 只测回程。
 - 商家/机房侧只是正常 ping/traceroute 流量，没有额外痕迹。
 
 ## 关于nat小鸡的用法
