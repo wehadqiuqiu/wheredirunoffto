@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.24.2"
+VERSION="0.24.3"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -524,16 +524,15 @@ def select_by_regions(regions, probes):
                 break
         for p in picked:
             locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
-        if True:
-            # 每城三网不全时自动从其他城市补齐缺的运营商, 小字备注来源
-            for want in carriers:
-                if want in seen_carrier:
-                    continue
-                p = nearest_probe(probes, city, want)
-                if p:
-                    locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
-                    print(f"  (注: {region}无{want}探针, 以最近的 {p['city']} {want} 补齐)")
-                    seen_carrier.add(want)
+        # 每城三网不全时自动从其他城市补齐缺的运营商, 小字备注来源
+        for want in carriers:
+            if want in seen_carrier:
+                continue
+            p = nearest_probe(probes, city, want)
+            if p:
+                locs.append({"country": "CN", "city": p["city"], "asn": p["asn"], "limit": 1, "group": city})
+                print(f"  (注: {region}无{want}探针, 以最近的 {p['city']} {want} 补齐)")
+                seen_carrier.add(want)
     return locs
 
 try:
@@ -930,7 +929,7 @@ fi
 
 if [ "$LIST_PROBES" = 0 ] && [ "$DRY_RUN" = 0 ]; then
 DATA_DIR="$DATA_DIR" SHARE="$SHARE" HTML_FILE="$HTML_FILE" JSON_FILE="$JSON_FILE" LOOKUP_ASN="$LOOKUP_ASN" COMPARE_FILE="$COMPARE_FILE" VERSION="$VERSION" CITY_GROUPS="${CITY_GROUPS:-}" python3 - <<'PYEOF'
-import html, ipaddress, json, os, re, time, urllib.request
+import html, ipaddress, json, os, re, time, urllib.request, urllib.error
 
 DATA = os.environ["DATA_DIR"]
 go_rows = []
@@ -983,15 +982,24 @@ def lookup_asns(go_list, ret_list):
         return out
     items = []
     for i in range(0, len(ips), 100):
-        try:
-            body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
-                               for ip in ips[i:i + 100]]).encode()
-            req = urllib.request.Request("http://ip-api.com/batch", data=body,
-                                         headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                items.extend(json.load(resp))
-        except Exception:
-            continue  # 一批失败不丢其他批次
+        if i:
+            time.sleep(1)  # ip-api 免费版限频 (45次/分), 批间停顿
+        for _attempt in range(2):
+            try:
+                body = json.dumps([{"query": ip, "fields": "query,as,org,city,countryCode"}
+                                   for ip in ips[i:i + 100]]).encode()
+                req = urllib.request.Request("http://ip-api.com/batch", data=body,
+                                             headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    items.extend(json.load(resp))
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and _attempt == 0:
+                    time.sleep(5)  # 限流退避重试一次
+                    continue
+                break
+            except Exception:
+                break  # 一批失败不丢其他批次
     try:
         for item in items:
             m = re.match(r"AS(\d+)", item.get("as", ""))
