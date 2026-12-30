@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.23.0
+- 云元数据取公网 IPv4 支持 IMDSv2 (PUT token 后带头请求), 拿不到 token 回退 IMDSv1; IMDS 不可用时在跳过提示里明说
+
 ## v0.22.3
 - 修 mask_first_hops 在 mawk 下 REcompile panic 致回程逐跳输出丢失 (IPv6 正则去掉区间量词)
 
