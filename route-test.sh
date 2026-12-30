@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.22.3"
+VERSION="0.23.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -610,22 +610,34 @@ for s in os.environ.get("STACKS", "4 6").split():
             # AWS 等云机网卡是私网 IP、公网 IP 在云元数据里 (1:1 NAT, 全端口转发)
             # 只信元数据服务, 不用外部查 IP 服务 (nat 小鸡查到的是共享入口, 会测错)
             ip = local_ip
+            imds_hint = ""
             try:
+                headers = {"User-Agent": "route-test"}
+                try:  # IMDSv2: 先 PUT 拿 token (HttpTokens=required 的 EC2 必须)
+                    treq = urllib.request.Request(
+                        "http://169.254.169.254/latest/api/token", method="PUT",
+                        headers={**headers, "X-aws-ec2-metadata-token-ttl-seconds": "60"})
+                    with urllib.request.urlopen(treq, timeout=2) as r:
+                        token = r.read().decode().strip()
+                    if token:
+                        headers["X-aws-ec2-metadata-token"] = token
+                except Exception:
+                    pass  # 拿不到 token 就按 IMDSv1 裸请求兼容
                 req = urllib.request.Request("http://169.254.169.254/latest/meta-data/public-ipv4",
-                                             headers={"User-Agent": "route-test"})
+                                             headers=headers)
                 with urllib.request.urlopen(req, timeout=2) as r:
                     cand = r.read().decode().strip()
                 if ipaddress.ip_address(cand).is_global:
                     ip = cand
                     print(f"\n=== IPv4 网卡私网, 从云元数据取到公网 IP {mask(ip)}, 按公网机测去程 ===")
             except Exception:
-                pass
+                imds_hint = " (云元数据 IMDS 不可用或无公网 IP, 若是 EC2 请确认 IMDS 已启用)"
         elif local_ip:
             ip = local_ip
         else:
             raise ValueError("取不到本机地址 (缺 ip 命令或无默认路由)")
         if not ipaddress.ip_address(ip).is_global:
-            msg = (f"IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT 鸡常见), 去程跳过; "
+            msg = (f"IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT 鸡常见){locals().get('imds_hint', '')}, 去程跳过; "
                    f"想测去程用 --target{s} 填商家给的公网入口 IP, "
                    f"--tcp-port 填映射后的外部端口; 回程不受影响")
             print("\n=== " + msg + " ===")
