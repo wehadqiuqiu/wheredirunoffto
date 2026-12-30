@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.23.0"
+VERSION="0.23.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -595,6 +595,7 @@ def mask(ip):
 targets = []
 notes = []
 for s in os.environ.get("STACKS", "4 6").split():
+    imds_hint = ""
     manual = os.environ.get("TARGET" + s, "").strip()
     force_nat = os.environ.get("NAT" + s) == "1"
     try:
@@ -610,7 +611,6 @@ for s in os.environ.get("STACKS", "4 6").split():
             # AWS 等云机网卡是私网 IP、公网 IP 在云元数据里 (1:1 NAT, 全端口转发)
             # 只信元数据服务, 不用外部查 IP 服务 (nat 小鸡查到的是共享入口, 会测错)
             ip = local_ip
-            imds_hint = ""
             try:
                 headers = {"User-Agent": "route-test"}
                 try:  # IMDSv2: 先 PUT 拿 token (HttpTokens=required 的 EC2 必须)
@@ -637,7 +637,7 @@ for s in os.environ.get("STACKS", "4 6").split():
         else:
             raise ValueError("取不到本机地址 (缺 ip 命令或无默认路由)")
         if not ipaddress.ip_address(ip).is_global:
-            msg = (f"IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT 鸡常见){locals().get('imds_hint', '')}, 去程跳过; "
+            msg = (f"IPv{s} 本机地址 {mask(ip)} 不是公网地址 (NAT 鸡常见){imds_hint}, 去程跳过; "
                    f"想测去程用 --target{s} 填商家给的公网入口 IP, "
                    f"--tcp-port 填映射后的外部端口; 回程不受影响")
             print("\n=== " + msg + " ===")
