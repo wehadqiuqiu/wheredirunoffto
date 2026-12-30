@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.24.4
+- ip-api 查询失败/限流时在 notes 记一条降级提示 (摘要/线路图/JSON 都能看到)
+
 ## v0.24.3
 - 去掉 select_by_regions 残留 if True; ip-api 批间停顿 1s + 429 退避重试一次
 
