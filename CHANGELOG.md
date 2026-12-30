@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.22.3
+- 修 mask_first_hops 在 mawk 下 REcompile panic 致回程逐跳输出丢失 (IPv6 正则去掉区间量词)
+
 ## v0.22.2
 - 回程前三跳 (靠近本机) 终端输出与 --json 的 return 同步打码, 判定仍用原值
 
