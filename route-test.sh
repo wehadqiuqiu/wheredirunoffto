@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.24.3"
+VERSION="0.24.4"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -979,8 +979,8 @@ def lookup_asns(go_list, ret_list):
                 ips.append(ip)
     out = {}
     if not ips or os.environ.get("LOOKUP_ASN") == "0":
-        return out
-    items = []
+        return out, 0
+    items, failed = [], 0
     for i in range(0, len(ips), 100):
         if i:
             time.sleep(1)  # ip-api 免费版限频 (45次/分), 批间停顿
@@ -997,8 +997,10 @@ def lookup_asns(go_list, ret_list):
                 if e.code == 429 and _attempt == 0:
                     time.sleep(5)  # 限流退避重试一次
                     continue
+                failed += 1
                 break
             except Exception:
+                failed += 1
                 break  # 一批失败不丢其他批次
     try:
         for item in items:
@@ -1013,7 +1015,7 @@ def lookup_asns(go_list, ret_list):
                 out[item["query"]] = name
     except Exception:
         pass
-    return out
+    return out, failed
 
 def label(ip):
     if not ip or ip in ("*.*.*.*", "****"):
@@ -1104,7 +1106,7 @@ if os.path.exists(idx):
                          "asn": int(asn), "hops": hops,
                          "ping_avg": avg, "ping_loss": loss})
 
-ASN_MAP = lookup_asns(go_rows, ret_rows)
+ASN_MAP, _asn_failed = lookup_asns(go_rows, ret_rows)
 def quality(segs, total_ms):
     names = [n for n, _ in segs]
     def has(key):
@@ -1130,6 +1132,8 @@ try:
     notes = json.load(open(os.path.join(DATA, "go-notes.json"), encoding="utf-8"))
 except Exception:
     notes = []
+if _asn_failed:
+    notes.append(f"部分跳点 ASN 查询失败/被限流 ({_asn_failed} 批), 已回退内置网段表标骨干名")
 ANCHOR_NAME = {"pek": "北京", "sha": "上海", "can": "广州"}
 group_anchor = {}
 for _p in os.environ.get("CITY_GROUPS", "").split(","):
