@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.24.3
+- 去掉 select_by_regions 残留 if True; ip-api 批间停顿 1s + 429 退避重试一次
+
 ## v0.24.2
 - 总延迟统一取最后一个有 rtt 的跳 (摘要/线路图/compare), 未达终点的打码末跳不丢
 
