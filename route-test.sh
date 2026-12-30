@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.24.4"
+VERSION="0.24.5"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -995,7 +995,14 @@ def lookup_asns(go_list, ret_list):
                 break
             except urllib.error.HTTPError as e:
                 if e.code == 429 and _attempt == 0:
-                    time.sleep(5)  # 限流退避重试一次
+                    try:
+                        _ttl = int(e.headers.get("X-Ttl", "5"))
+                    except Exception:
+                        _ttl = 5
+                    if _ttl > 60:  # 窗口太长不等了, 走降级提示
+                        failed += 1
+                        break
+                    time.sleep(max(1, _ttl) + 1)  # 按 X-Ttl 等限流窗口过再重试
                     continue
                 failed += 1
                 break
