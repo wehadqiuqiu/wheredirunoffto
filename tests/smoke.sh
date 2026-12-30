@@ -33,6 +33,7 @@ PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --json="$TMP/out.json" --ht
 grep -q "结论摘要" "$TMP/log.txt"
 grep -q '"schema": 1' "$TMP/out.json"
 test -s "$TMP/out.html"
+if grep -q '59\.43\.1\.1' "$TMP/log.txt" "$TMP/out.json"; then echo "FAIL: 回程前三跳未打码"; exit 1; fi
 PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --quick --compare "$TMP/out.json" > /dev/null
 if sh route-test.sh --go-only --return-only 2>/dev/null; then echo "FAIL: 冲突参数应报错"; exit 1; fi
 PATH="$TMP/bin:$PATH" sh route-test.sh --return-only --return-all --quick --json="$TMP/all.json" > /dev/null
@@ -70,5 +71,6 @@ grep -q "精品 CN2 GIA" "$TMP/golog.txt"
 if grep -q "45.192.1.2" "$TMP/golog.txt"; then echo "FAIL: 去程本机 IP 泄漏"; exit 1; fi
 if grep -q "2.1.192.45" "$TMP/golog.txt"; then echo "FAIL: 倒序反向域名泄漏"; exit 1; fi
 grep -q '"go"' "$TMP/go.json"
+if grep -q '59\.43\.1\.1' "$TMP/go.json"; then echo "FAIL: 去程 JSON 末三跳未打码"; exit 1; fi
 python3 tests/regression.py
 echo "smoke ok"
