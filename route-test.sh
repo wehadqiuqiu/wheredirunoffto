@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.24.1"
+VERSION="0.24.2"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -1031,6 +1031,13 @@ def label(ip):
         return ".".join(ip.split(".")[:2]) + ".*"
     return ":".join(addr.exploded.split(":")[:2]) + ":*"
 
+def last_rtt(hops):
+    # 总延迟取最后一个有 rtt 的跳 (含打码终点/未达终点的末跳), 不取最后可见段
+    for h in reversed(hops or []):
+        if h.get("rtt") is not None:
+            return h["rtt"]
+    return None
+
 def segments(hops):
     segs = []
     for h in hops:
@@ -1165,7 +1172,7 @@ for g in groups:
             if r["stack"] != stack or (g and r.get("group", r["city"]) != g):
                 continue
             segs = segments(r["hops"])
-            total = segs[-1][1] if segs else r.get("tcp_avg")
+            total = last_rtt(r["hops"]) if last_rtt(r["hops"]) is not None else r.get("tcp_avg")
             tcp = f' TCP{r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None and segs else ""
             nat_tag = " NAT入口" if r.get("nat") else ""
             if g and r["city"].lower() != g.lower():
@@ -1179,7 +1186,7 @@ for g in groups:
             if g and group_anchor.get(g) and r["city"] != group_anchor[g]:
                 continue
             segs = segments(r["hops"])
-            total = r["ping_avg"] if r["ping_avg"] is not None else (segs[-1][1] if segs else None)
+            total = r["ping_avg"] if r["ping_avg"] is not None else last_rtt(r["hops"])
             loss = f' 丢包{r["ping_loss"]:.0f}%' if r.get("ping_loss") else ""
             print(f'{stack} 回程 {r["city"]}{r["carrier"]:<3} {quality(segs, total):<14} '
                   f'{total:.0f}ms{loss}' if total is not None else
@@ -1193,7 +1200,7 @@ if compare:
             out = {}
             for r in rows_list:
                 segs = segments(r.get("hops", []))
-                total = r.get("ping_avg") if (not is_go and r.get("ping_avg") is not None) else (segs[-1][1] if segs else None)
+                total = r.get("ping_avg") if (not is_go and r.get("ping_avg") is not None) else last_rtt(r.get("hops", []))
                 key = (r["stack"], "去程" if is_go else "回程", r.get("group", ""),
                        r.get("city", ""), r.get("carrier", ""))
                 out[key] = total
@@ -1243,8 +1250,9 @@ for gi, g in enumerate(groups):
         body = [f"<h2>{stack} 去程</h2>"] if grows else []
         for r in grows:
             segs = segments(r["hops"])
-            total = f'{segs[-1][1]:.0f}ms' if segs else (f'TCP {r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None else "无数据")
-            note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, segs[-1][1] if segs else None)
+            _lr = last_rtt(r["hops"])
+            total = f'{_lr:.0f}ms' if _lr is not None else (f'TCP {r["tcp_avg"]:.0f}ms' if r.get("tcp_avg") is not None else "无数据")
+            note = ("NAT 入口 · " if r.get("nat") else "") + quality(segs, last_rtt(r["hops"]))
             if g and r["city"].lower() != g.lower():
                 note += f' · (注: {g}无{r["carrier"]}探针, 以最近的 {r["city"]} {r["carrier"]} 补齐)' 
             if r.get("tcp_avg") is not None:
@@ -1255,12 +1263,12 @@ for gi, g in enumerate(groups):
             body.append(f"<h2>{stack} 回程</h2>")
             for r in rrows:
                 segs = segments(r["hops"])
-                q = quality(segs, r["ping_avg"] or (segs[-1][1] if segs else None))
+                q = quality(segs, r["ping_avg"] if r["ping_avg"] is not None else last_rtt(r["hops"]))
                 if r["ping_avg"] is not None:
                     total = f'{r["ping_avg"]:.0f}ms'
                     note = q + (f' · ping 丢包 {r["ping_loss"]:.0f}%' if r["ping_loss"] else "")
                 elif segs:
-                    total = f'\u2248{segs[-1][1]:.0f}ms'
+                    total = f'\u2248{last_rtt(r["hops"]):.0f}ms'
                     note = q + " · 锚点未回 ping (多为 ICMP 过滤), 总延迟取 mtr 末可见跳"
                 else:
                     total, note = "无数据", q
