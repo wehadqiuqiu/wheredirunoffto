@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.24.0"
+VERSION="0.24.1"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -1008,8 +1008,8 @@ def lookup_asns(go_list, ret_list):
     return out
 
 def label(ip):
-    if not ip or "*" in ip:
-        return None
+    if not ip or ip in ("*.*.*.*", "****"):
+        return None  # 全打码跳不算段; 本机部分打码 (45.192.*.*) 是终点, 保留总延迟
     try:
         addr = ipaddress.ip_address(ip)
     except Exception:
