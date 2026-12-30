@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.24.0
+- 综合复查: auto 不再把 ULA/链路本地 IPv6 当可用栈, 源地址优先公网; --html=/--json=/--target*= 空值报错; 显式 --regions/--probes/--return-cities 时不弹城市菜单; 单条去程异常不拖垮整批; ip-api 分批容错且不发靠近本机的跳点; 回程城市规范化去重; 定性段名精确匹配; compare 按城市分组不串行; HTML quick 只有 TCP 时显示 TCP 延迟
+
 ## v0.23.1
 - imds_hint 每协议栈循环开头置空, 不串到 IPv6 提示
 
