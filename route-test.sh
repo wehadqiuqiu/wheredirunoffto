@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.22.1"
+VERSION="0.22.2"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -80,6 +80,10 @@ DATA_DIR="$(mktemp -d)" || { echo "mktemp 失败, 无法创建临时目录" >&2;
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || { echo "临时目录不可用" >&2; exit 1; }
 mask_stream() {
   sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g'
+}
+mask_first_hops() {
+  # 回程前 3 跳靠近本机: 终端输出打码 (存档文件保留原值供判定)
+  awk '/^[ ]*[123][.| ]/ { gsub(/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/, "*.*.*.*"); gsub(/[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,}/, "****") } { print }'
 }
 cleanup() {
   if [ "$NO_TRACE" = "1" ]; then
@@ -890,9 +894,9 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     if [ "$QUICK" = 1 ]; then
       echo "(quick 模式跳过逐跳)"
     elif command -v mtr >/dev/null 2>&1; then
-      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | mask_stream || true
+      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | mask_stream | mask_first_hops || true
     elif command -v traceroute >/dev/null 2>&1; then
-      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | mask_stream || true
+      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | mask_stream | mask_first_hops || true
     else
       echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
     fi
@@ -1106,6 +1110,12 @@ if os.environ.get("JSON_FILE"):
             if _h.get("ip") and "*" not in _h["ip"]:
                 _h["ip"] = "*.*.*.*"
     result["go"] = _go
+    _ret = _copy.deepcopy(ret_rows)
+    for _r in _ret:  # 回程前三跳靠近本机, JSON 同步打码
+        for _h in _r.get("hops", [])[:3]:
+            if _h.get("ip") and "*" not in _h["ip"]:
+                _h["ip"] = "*.*.*.*"
+    result["return"] = _ret
     try:
         with open(os.environ["JSON_FILE"], "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
