@@ -47,7 +47,7 @@
 # 保存结果: ./route-test.sh | tee wheredirunoffto-日期时间.txt
 set -u
 export PYTHONUTF8=1
-VERSION="0.21.2"
+VERSION="0.22.0"
 
 STACK_MODE="auto"
 STACKS="4 6"
@@ -78,6 +78,9 @@ DOCTOR=0
 BOOTSTRAP=0
 DATA_DIR="$(mktemp -d)" || { echo "mktemp 失败, 无法创建临时目录" >&2; exit 1; }
 [ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || { echo "临时目录不可用" >&2; exit 1; }
+mask_stream() {
+  sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g'
+}
 cleanup() {
   if [ "$NO_TRACE" = "1" ]; then
     rm -f ${HTML_FILE:+"$HTML_FILE"} ${JSON_FILE:+"$JSON_FILE"}
@@ -503,7 +506,7 @@ def select_by_regions(regions, probes):
         here = sorted((p for p in probes if p["city"] and p["city"].lower() == city.lower()),
                       key=lambda p: pref.index(p["asn"]) if p["asn"] in pref else 99)
         # 该城无探针也走补齐, 保证每座选中的城市都有一页
-        # 每地区最多 2 个, 优先不同运营商; 优先顺序按地区轮换, 五地区 collectively 覆盖三网
+        # 每地区最多 3 个, 优先不同运营商; 优先顺序按地区轮换, 五地区 collectively 覆盖三网
         carriers = ("电信", "联通", "移动")
         order = carriers[idx % 3:] + carriers[:idx % 3]
         picked, seen_carrier, seen_asn = [], set(), set()
@@ -732,7 +735,6 @@ def measure_one(name, target, masked, loc, nat=False):
     for item in data.get("results", []):
         probe, res = item.get("probe", {}), item.get("result", {})
         out.append(f"\n--- {name} {probe.get('city', loc['city'])} AS{probe.get('asn', loc['asn'])} {probe.get('network', '')} {res.get('status', 'unknown')} ---")
-        out.append((res.get("rawOutput") or str(res)).replace(target, masked))
         hops = []
         for h in res.get("hops", []):
             rtts = [t["rtt"] for t in h.get("timings", []) if "rtt" in t]
@@ -743,6 +745,19 @@ def measure_one(name, target, masked, loc, nat=False):
                 _global = False
             hops.append({"ip": masked if hip == target or not _global else hip,
                          "rtt": round(sum(rtts) / len(rtts), 1) if rtts else None})
+        raw = res.get("rawOutput") or str(res)
+        for variant in {target, target.replace(".", "-"), target.replace(".", "_"),
+                        target.replace(":", "-")}:
+            raw = raw.replace(variant, masked)
+        for h in res.get("hops", [])[-3:]:  # 本机附近末几跳打码
+            hip = h.get("resolvedAddress")
+            if hip and hip != target:
+                try:
+                    if ipaddress.ip_address(hip).is_global:
+                        raw = raw.replace(hip, masked)
+                except Exception:
+                    pass
+        out.append(raw)
         tcp_avg = tcp_loss = None
         if tcp_port > 0:
             try:
@@ -851,12 +866,12 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     pingopt=""; [ -n "$srcaddr" ] && pingopt="-I $srcaddr"
     pingfam=""; [ "$1" = 6 ] && pingfam="-6"
     if [ "$1" = 6 ] && command -v ping6 >/dev/null 2>&1; then
-      ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" | sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
-      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"; ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" | sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true; }
+      ping6 $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" | mask_stream || true
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (1452B) ---" | tee -a "$rfile"; ping6 $pingopt -c 5 -W 2 -s 1452 "$host" 2>&1 | tee -a "$rfile" | mask_stream || true; }
     elif command -v ping >/dev/null 2>&1; then
-      ping $pingfam $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" | sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
+      ping $pingfam $pingopt -c 10 -W 2 "$host" 2>&1 | tee -a "$rfile" | mask_stream || true
       pktsz=1472; [ "$1" = 6 ] && pktsz=1452
-      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping $pingfam $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" | sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true; }
+      [ "$QUICK" = 1 ] || { echo "--- 大包 ping (${pktsz}B) ---" | tee -a "$rfile"; ping $pingfam $pingopt -c 5 -W 2 -s $pktsz "$host" 2>&1 | tee -a "$rfile" | mask_stream || true; }
     else
       echo "没有 ping, 跳过 ping"
     fi
@@ -868,9 +883,9 @@ for city in $(echo "$RETURN_CITIES" | tr ',' ' '); do
     if [ "$QUICK" = 1 ]; then
       echo "(quick 模式跳过逐跳)"
     elif command -v mtr >/dev/null 2>&1; then
-      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
+      $tmo mtr -$1 -n -r -c 10 ${srcaddr:+--address "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | mask_stream || true
     elif command -v traceroute >/dev/null 2>&1; then
-      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | sed -E 's/^HOST: [^ ]+/HOST: (本机)/; s/\bip-[0-9]+-[0-9]+-[0-9]+-[0-9]+/ip-*.*.*.*/g; s/\b10\.[0-9]+\.[0-9]+\.[0-9]+/10.*.*.*/g; s/\b192\.168\.[0-9]+\.[0-9]+/192.168.*.*/g; s/\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+/172.*.*.*/g; s/\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+/100.*.*.*/g; s/\b169\.254\.[0-9]+\.[0-9]+/169.254.*.*/g; s/\b(f[cd][0-9a-fA-F]{2}|fe[89ab][0-9a-fA-F]):[0-9a-fA-F:]+/\1:****/g' || true
+      $tmo traceroute $pingfam -n -w 2 -q 2 -m 30 ${srcaddr:+-s "$srcaddr"} "$host" 2>&1 | tee -a "$rfile" | mask_stream || true
     else
       echo "没有 mtr/traceroute, 跳过逐跳 (不自动安装)"
     fi
@@ -964,9 +979,11 @@ def label(ip):
         return ip
     if addr.is_private or addr.is_loopback or addr.is_link_local:
         return None
+    low = ip.lower()
+    if low.startswith("59.43."):
+        return "CN2"  # CN2 网段优先于 ip-api 的 ASN 结果 (59.43 常被查回 AS4134)
     if ip in ASN_MAP:
         return ASN_MAP[ip]
-    low = ip.lower()
     for pref, name in PREFIXES:
         if low.startswith(pref):
             return name
@@ -1047,7 +1064,7 @@ def quality(segs, total_ms):
         return "精品 9929"
     if has("CU-10099"):
         return "优质 10099"
-    if has("HE") and total_ms and total_ms > 180:
+    if "HE" in names and total_ms and total_ms > 180:
         return "疑似绕路 HE"
     for n in ("CT-163", "CU-4837", "CMI"):
         if has(n):
